@@ -70,6 +70,20 @@ is inclusive on both ends.
 | `summarize_signals` | One streaming pass: change count and endpoints per signal. |
 | `extract_changes` | Stream a range into a CSV (long format `time,signal,value`) with a sidecar `.meta.json`, row/byte budgets and a preview. |
 
+### Design (read-only)
+
+| Tool | Answer |
+|---|---|
+| `find_sources` | The companion RTL next to a dump (`rtl/`, `generated/`, `verilog/`), or explicit `paths`. |
+| `list_modules` | Module definitions, ports and instances of some sources. |
+| `find_declaration` | Where one hierarchical signal is declared, and the spans that drive and read it. |
+| `get_diagnostics` | What the parser and the elaborator could not resolve. |
+
+The design tools take `paths` (explicit `.v`/`.sv` files) or `dump` (a
+waveform to find its companion RTL next to); without either they use the
+displayed dump through a snapshot. They parse the same library the source pane
+uses and never change the wave.
+
 ### Control (changes the displayed dump)
 
 | Tool | Effect |
@@ -77,7 +91,8 @@ is inclusive on both ends.
 | `add_signals` | One rows batch through the same path as the sidebar's bulk add. |
 | `remove_signals` | Removes the rows whose path is listed. |
 | `set_time_range` | Clamped to the dump; the answer reports what was applied. |
-| `set_cursors` | `{"time": t}` or `{"clear": true}` per cursor. |
+| `set_cursors` | `{"time": t}` or `{"clear": true}` per cursor; markers only, never a zoom. |
+| `zoom_to_cursors` | Zooms to the region between the two cursors; both must be set. |
 
 All data tools take an optional `path`; absent, the displayed dump is used. The
 control tools address the displayed dump only - switching tabs stays a user
@@ -94,12 +109,15 @@ pub enum UiCommand {
     AddSignals { signals: Vec<String> },
     RemoveSignals { signals: Vec<String> },
     SetTimeRange { start: u64, end: u64 },
+    ZoomToCursors,
     SetCursors { one: Option<CursorMove>, two: Option<CursorMove> },
 }
 ```
 
 `CursorMove` is `Set { time }` or `Clear`; "leave this cursor alone" is the
-*absent* field. `Option<Option<i32>>` looked tempting and is wrong: JSON `null`
+*absent* field. `ZoomToCursors` is the one control command with no arguments:
+the webview already owns the cursor pair, so the zoom is computed and clamped
+there and the answer reports the requested and applied ranges. `Option<Option<i32>>` looked tempting and is wrong: JSON `null`
 reads back as "absent" either way, so the two actions would collapse. The test
 `the_command_tag_is_the_kind_field` pins the tagged shape.
 
@@ -153,7 +171,9 @@ Automated (host tests; the app crate runs in the `test-app` CI job):
 * `app`: the data face on a temporary VCD (open/cache, name modes and scopes,
   miss suggestions, batch values, capped changes with `next_start`, search,
   summary), the extraction (CSV contents, metadata, range, row budget,
-  empty/reversed range, CSV quoting), the token (generation, file round trip,
+  empty/reversed range, CSV quoting), the design face (modules/ports/instances,
+  declaration and its drivers/loads, diagnostics, companion discovery), the
+  token (generation, file round trip,
   constant-time compare), Host validation, the bridge (reply routing, listener
   error, unreachable window), and **the real HTTP endpoint**: 401 without a
   token, 401 with a wrong one, 403 for a non-loopback Host, and a full
@@ -209,3 +229,37 @@ Not verified here (no desktop GUI in this environment) - the desktop checklist:
 * Row formats, row selection and bit expansion through tools (the store owns
   them; the tools only add/remove whole rows).
 * OAuth, remote (non-loopback) access, a stdio transport.
+
+## 10. The DSH plugin counterpart
+
+`dsh-plugin/` is the second AI surface: the same questions, asked against a
+Wave Insight viewer in DSH's right sidebar through a session projection instead
+of the desktop webview. The DSH Host runs `dsh-bridge` for the waveform, data
+and design reads and the same loopback viewer backend for the panel.
+
+| Capability | MCP | DSH plugin |
+|---|---|---|
+| find signals | `find_signals` (`mode`, `scope`) | `find_signals` (`mode`, `scope`) |
+| read changes | `get_changes` (`before`, `next_start`) | `get_changes` (`before`, `nextStart`) |
+| arbitrary-file reads | `get_values`, `search_value`, `summarize_signals`, `extract_changes` | same (optional `path`) |
+| add/remove rows | `add_signals`, `remove_signals` | same |
+| zoom to a range | `set_time_range` | `set_time_range` |
+| mark cursors | `set_cursors` (markers only) | `set_cursors` (markers only) |
+| zoom to the cursors | `zoom_to_cursors` | `zoom_to_cursors` |
+| read-only design | `find_sources`, `list_modules`, `find_declaration`, `get_diagnostics` | same |
+| report the displayed dump | `list_dumps` | `list_waveform` |
+| open a dump in the window | — (a user gesture retargets the view) | `load_waveform` |
+| the source pane | — | `load_sources` |
+
+Two surface-specific defaults are deliberate. The DSH plugin's `get_changes`
+defaults to the visible window and adds the read signals to the panel (it owns
+one); the MCP's defaults to the dump's whole range, takes a `format`, and
+never changes the wave, because its data face is independent of the view.
+
+Rule for a change that adds or renames a tool: if the capability makes sense on
+both surfaces, it lands on both in the same change; a tool tied to one host's
+UI stays there. The shared wording carries across too — `set_time_range` and
+`zoom_to_cursors` change the visible window, `set_cursors` never does — and
+`dsh-bridge` answers the shared data calls (`find`, `wave`, `values`,
+`search`, `summarize`, `extract`) with the same mode/scope, field names and
+budgets the MCP returns.

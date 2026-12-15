@@ -99,7 +99,7 @@ if (current.sources !== sources) {
       `  stamped: ${current.sources}`,
       `  current: ${sources}`,
       '  rebuild it and refresh the stamp:',
-      '    cd front-end && trunk build --no-default-features --features web-remote --release',
+      '    cd front-end && CARGO_PROFILE_RELEASE_OPT_LEVEL=s trunk build --no-default-features --features web-remote --release',
       '    copy dist/*.js dist/*.wasm dist/*.css index.html into dsh-plugin/ui, keep dsh-invoke.js',
       '    node qa/viewer-build-stamp.mjs --write',
     ].join('\n'),

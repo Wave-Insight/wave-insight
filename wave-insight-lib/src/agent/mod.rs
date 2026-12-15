@@ -296,6 +296,23 @@ pub struct SetCursorsResult {
     pub two: Option<i32>,
 }
 
+/// Result of `zoom_to_cursors`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ZoomToCursorsResult {
+    /// The dump the zoom was applied to, when one was displayed.
+    pub dump: Option<String>,
+    /// The cursors the zoom used (both are always set on success).
+    pub cursors: AgentCursors,
+    /// The range between the cursors, before clamping.
+    pub requested: AgentTimeRange,
+    /// The range that was actually applied (clamped to the dump).
+    pub applied: AgentTimeRange,
+    /// Whether the dump's own range changed the request.
+    pub clamped: bool,
+    /// Width of the wave surface the view was computed against.
+    pub surface_width: f64,
+}
+
 /// What to do with one cursor.
 ///
 /// An `Option<Option<i32>>` would be ambiguous over JSON (a `null` reads back
@@ -322,6 +339,8 @@ pub enum UiCommand {
     RemoveSignals { signals: Vec<String> },
     /// Show the range (clamped to the dump) and keep the cursors.
     SetTimeRange { start: u64, end: u64 },
+    /// Show the region between the two cursors (clamped to the dump).
+    ZoomToCursors,
     /// Move the cursors; `None` leaves that cursor alone.
     SetCursors {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -340,6 +359,7 @@ pub enum UiResult {
     RemoveSignals(RemoveSignalsResult),
     SetTimeRange(SetTimeRangeResult),
     SetCursors(SetCursorsResult),
+    ZoomToCursors(ZoomToCursorsResult),
 }
 
 impl UiResult {
@@ -351,6 +371,7 @@ impl UiResult {
             UiResult::RemoveSignals(_) => "remove_signals",
             UiResult::SetTimeRange(_) => "set_time_range",
             UiResult::SetCursors(_) => "set_cursors",
+            UiResult::ZoomToCursors(_) => "zoom_to_cursors",
         }
     }
 }
@@ -447,6 +468,7 @@ mod tests {
                 start: 100,
                 end: 200,
             },
+            UiCommand::ZoomToCursors,
             UiCommand::SetCursors {
                 one: Some(CursorMove::Set { time: 12 }),
                 two: Some(CursorMove::Clear),
@@ -503,6 +525,23 @@ mod tests {
             UiResult::SetCursors(SetCursorsResult {
                 one: Some(12),
                 two: None,
+            }),
+            UiResult::ZoomToCursors(ZoomToCursorsResult {
+                dump: Some("sim.fst".into()),
+                cursors: AgentCursors {
+                    one: Some(12),
+                    two: Some(120),
+                },
+                requested: AgentTimeRange {
+                    start: 12,
+                    end: 120,
+                },
+                applied: AgentTimeRange {
+                    start: 12,
+                    end: 120,
+                },
+                clamped: false,
+                surface_width: 800.0,
             }),
         ];
         for result in results {

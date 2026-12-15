@@ -117,6 +117,7 @@ pub fn command_kind(command: &UiCommand) -> &'static str {
         UiCommand::RemoveSignals { .. } => "remove_signals",
         UiCommand::SetTimeRange { .. } => "set_time_range",
         UiCommand::SetCursors { .. } => "set_cursors",
+        UiCommand::ZoomToCursors => "zoom_to_cursors",
     }
 }
 
@@ -237,5 +238,6 @@ mod tests {
             command_kind(&UiCommand::AddSignals { signals: vec![] }),
             "add_signals"
         );
+        assert_eq!(command_kind(&UiCommand::ZoomToCursors), "zoom_to_cursors");
     }
 }

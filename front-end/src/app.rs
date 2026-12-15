@@ -2483,43 +2483,63 @@ impl App {
                 );
             }
             UiCommand::SetTimeRange { start, end } => {
-                // the displayed dump's own range clamps the request: the native
-                // session owns its range in the desktop large-file mode, the
-                // store owns the wasm tabs' one
-                let range = self
-                    .remote
-                    .as_ref()
-                    .and_then(|session| session.dump().range)
-                    .or_else(|| {
-                        self.store
-                            .select(state::select::time_range)
-                            .map(|range| (range.start, range.end))
-                    });
-                let (applied_start, applied_end, clamped) = match range {
-                    Some((dump_start, dump_end)) => {
-                        let applied_start = start.clamp(dump_start, dump_end);
-                        let applied_end = end.clamp(applied_start, dump_end);
-                        (
-                            applied_start,
-                            applied_end,
-                            applied_start != start || applied_end != end,
-                        )
-                    }
-                    None => (start, end, false),
-                };
-                let width = self.store.select(|state| state.nav.wave_width);
-                let view = state::View::from_time_range(applied_start, applied_end, width);
-                self.apply(Action::ViewCommitted(view));
-                let dump = self
-                    .remote
-                    .as_ref()
-                    .map(|session| session.dump().name.clone())
-                    .or_else(|| self.store.select(state::select::dump_name));
+                let (dump, applied_start, applied_end, clamped, width) =
+                    self.apply_agent_time_range(start, end);
                 crate::agent::send_reply(
                     id,
                     UiResult::SetTimeRange(wave_insight_lib::agent::SetTimeRangeResult {
                         dump,
                         requested: wave_insight_lib::agent::AgentTimeRange { start, end },
+                        applied: wave_insight_lib::agent::AgentTimeRange {
+                            start: applied_start,
+                            end: applied_end,
+                        },
+                        clamped,
+                        surface_width: width,
+                    }),
+                );
+            }
+            UiCommand::ZoomToCursors => {
+                let cursors = self.store.select(state::select::cursors);
+                let (Some(one), Some(two)) = (cursors.one, cursors.two) else {
+                    crate::agent::reply::send_reply_error(
+                        id,
+                        "both cursors must be set before zooming; call set_cursors with one and two first",
+                    );
+                    return;
+                };
+                if one == two {
+                    crate::agent::reply::send_reply_error(
+                        id,
+                        format!(
+                            "both cursors are at {one}; set two different times to define a region"
+                        ),
+                    );
+                    return;
+                }
+                if one < 0 || two < 0 {
+                    crate::agent::reply::send_reply_error(
+                        id,
+                        "a cursor is before time 0; move it forward and retry",
+                    );
+                    return;
+                }
+                let requested_start = one.min(two) as u64;
+                let requested_end = one.max(two) as u64;
+                let (dump, applied_start, applied_end, clamped, width) =
+                    self.apply_agent_time_range(requested_start, requested_end);
+                crate::agent::send_reply(
+                    id,
+                    UiResult::ZoomToCursors(wave_insight_lib::agent::ZoomToCursorsResult {
+                        dump,
+                        cursors: wave_insight_lib::agent::AgentCursors {
+                            one: Some(one),
+                            two: Some(two),
+                        },
+                        requested: wave_insight_lib::agent::AgentTimeRange {
+                            start: requested_start,
+                            end: requested_end,
+                        },
                         applied: wave_insight_lib::agent::AgentTimeRange {
                             start: applied_start,
                             end: applied_end,
@@ -2568,6 +2588,49 @@ impl App {
                 );
             }
         }
+    }
+
+    /// Clamp a requested range to the displayed dump and commit it as the view.
+    ///
+    /// The native session owns its range in the desktop large-file mode and the
+    /// store owns the wasm tabs' one. `set_time_range` and `zoom_to_cursors`
+    /// share this path, so both answer with the range that was actually applied.
+    #[cfg(any(feature = "tauri", feature = "web-remote"))]
+    fn apply_agent_time_range(
+        &mut self,
+        start: u64,
+        end: u64,
+    ) -> (Option<String>, u64, u64, bool, f64) {
+        let range = self
+            .remote
+            .as_ref()
+            .and_then(|session| session.dump().range)
+            .or_else(|| {
+                self.store
+                    .select(state::select::time_range)
+                    .map(|range| (range.start, range.end))
+            });
+        let (applied_start, applied_end, clamped) = match range {
+            Some((dump_start, dump_end)) => {
+                let applied_start = start.clamp(dump_start, dump_end);
+                let applied_end = end.clamp(applied_start, dump_end);
+                (
+                    applied_start,
+                    applied_end,
+                    applied_start != start || applied_end != end,
+                )
+            }
+            None => (start, end, false),
+        };
+        let width = self.store.select(|state| state.nav.wave_width);
+        let view = state::View::from_time_range(applied_start, applied_end, width);
+        self.apply(Action::ViewCommitted(view));
+        let dump = self
+            .remote
+            .as_ref()
+            .map(|session| session.dump().name.clone())
+            .or_else(|| self.store.select(state::select::dump_name));
+        (dump, applied_start, applied_end, clamped, width)
     }
 
     /// The full-window "drop to load" overlay while a file drag is over the app.

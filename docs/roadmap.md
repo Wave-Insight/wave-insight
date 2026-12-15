@@ -8,13 +8,18 @@ does not duplicate them.
 
 ## Where we are
 
-**0.24.6** gives the DSH bundle its own npm name, `dsh-wave-insight`: the package
-name is now also the declared row and the client registration, so `dsh plugin
---profile <profile> add dsh-wave-insight` replaces the local-directory install,
-and the release job publishes that version from the same tag through npm Trusted
-Publishing. The desktop app and the browser build are untouched, and an existing
-install of the old `@wave-insight/dsh-plugin` link has to be removed and added
-again.
+**0.24.7** brings the DSH plugin to **0.2.13**: the MCP server's data tools
+(`get_values`, `search_value`, `summarize_signals`, `extract_changes`) and
+`zoom_to_cursors` now exist on both AI surfaces, the MCP server gains the
+read-only design tools (`find_sources`, `list_modules`, `find_declaration`,
+`get_diagnostics`), and `find_signals`/`get_changes` answer alike across the two.
+The plugin's viewer URL/token no longer enters tool values or projection
+state/checkpoints, `find_sources` renders its source list correctly, and source
+reads are limited to Verilog/SystemVerilog files. The desktop app and browser
+build are unchanged.
+
+**0.24.6** gave the DSH bundle its own npm name, `dsh-wave-insight`, with the
+release job publishing from the same tag through npm Trusted Publishing.
 
 **0.24.2** is a DSH plugin patch: a resumed session's tools read the dump the panel is showing again (the projection reader now handles both registry shapes the 0.2.1 and 0.2.2 Host lines hand back), and the plugin's Linux pair is built for `x86_64-unknown-linux-musl`, so the static helper and viewer backend run on Alpine as well as on every glibc distribution.
 
@@ -50,9 +55,9 @@ alive), a source click that only selects with `Ctrl+Enter` as the explicit add,
 a wave-row click taking the keyboard focus so `Delete` removes the wave row
 instead of the source text, and the leaf-name-by-default label column with the
 persisted **Full path** option. The remaining native gaps are export,
-split/multi-dump, the eager hierarchy and a batched values API. The
-`Unreleased` section of [`CHANGELOG.md`](../CHANGELOG.md) is the
-authoritative list of what is on `main` beyond 0.23.0.
+split/multi-dump, the eager hierarchy and a batched values API. The latest entry
+of [`CHANGELOG.md`](../CHANGELOG.md) is the authoritative list of what is on
+`main`.
 
 ## How a wave works
 

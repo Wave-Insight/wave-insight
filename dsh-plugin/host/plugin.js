@@ -55,7 +55,9 @@ export const Config = {
 
 const PROMPT_SECTION = [
   'Wave Insight tools open and drive a waveform viewer in the DSH right sidebar.',
-  'Start with load_waveform(path); find_signals/add_signals/remove_signals/set_time_range/set_cursors/get_changes/list_waveform act on that dump, and the panel follows every call.',
+  'Start with load_waveform(path); find_signals/add_signals/remove_signals/set_time_range/set_cursors/zoom_to_cursors/get_changes/list_waveform act on that dump, and the panel follows every call.',
+  'set_time_range and zoom_to_cursors change the visible window (the zoom); set_cursors only marks two times for value readouts and never zooms.',
+  'Data reads take an optional path (default: the loaded dump) and never change the panel: get_values reads signals at times, search_value walks one signal for a value, summarize_signals counts a range in one pass, and extract_changes writes a bounded CSV.',
   'The design tools read the Verilog/SystemVerilog behind the dump: find_sources lists the companion RTL next to it, list_modules reports the module definitions and ports, find_declaration locates a hierarchical signal and the spans that drive and read it, and get_diagnostics reports what did not parse or resolve.',
   'Call load_sources to show those sources in the side panel, so the user sees the same design the tools read.',
 ].join(' ')
@@ -83,11 +85,19 @@ export async function apply(ctx, config) {
 
   const bridge = new Bridge(assets.helper, { platform: assets.platform })
   const live = () => ({ url: viewer.daemon.clientUrl, error: viewer.daemon.error })
+  // Optional service: an older/minimal profile without it falls back to the
+  // Host process's working directory for relative model paths.
+  let workingDirectory
+  try {
+    workingDirectory = typeof ctx.get === 'function' ? ctx.get('workingDirectory') : ctx.workingDirectory
+  } catch {
+    workingDirectory = ctx.workingDirectory
+  }
 
-  // The projection stamps the viewer URL into its initial state, and the shell
-  // reads that state before any tool runs. Waiting for the listener here (it is
-  // normally up in well under a second) keeps a resumed session's panel from
-  // starting with a null URL and no way to learn the live one.
+  // The projection state never stores the viewer URL; the client view stamps
+  // the live one when it is read. Waiting for the listener here (normally up in
+  // well under a second) means the first snapshot after registration already
+  // carries a usable URL for a resumed session.
   await viewer.daemon.ready(3000)
 
   // Whatever `register()` resolves to is not always the handle: the 0.2.1
@@ -104,14 +114,14 @@ export async function apply(ctx, config) {
     warn(ctx, `wave-insight: the session projection could not be registered, so the side panel will not follow tool calls: ${error instanceof Error ? error.message : String(error)}`)
   }
 
-  const sessions = new SessionViews({ projection, live })
+  const sessions = new SessionViews({ projection })
   ctx.effect(() => () => sessions.clear(), 'wave-insight: session cache')
   ctx.effect(
     () => ctx.on('session/disposed', (session) => sessions.evict(String(session?.id))),
     'wave-insight: session eviction',
   )
 
-  const tools = createTools({ bridge, sessions, daemon: viewer.daemon })
+  const tools = createTools({ bridge, sessions, daemon: viewer.daemon, workingDirectory })
   ctx.effect(() => {
     const disposers = tools.map((definition) => ctx.tools.register(definition))
     return () => {

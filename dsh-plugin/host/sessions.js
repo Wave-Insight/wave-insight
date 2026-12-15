@@ -31,7 +31,9 @@ function cloneView(view) {
     cursors: { one: view.cursors?.one ?? null, two: view.cursors?.two ?? null },
     sources: [...(view.sources ?? [])],
     status: view.status ?? emptyView().status,
-    ui: { url: view.ui?.url ?? null, error: view.ui?.error ?? null },
+    // The viewer URL belongs to the running Host process and is not part of
+    // durable state; the projection's client view stamps the live one.
+    ui: { url: null, error: null },
   }
 }
 
@@ -40,16 +42,12 @@ export class SessionViews {
   #cache = new Map()
 
   /**
-   * @param {{
-   *   projection: { stateOf: (session: unknown) => any } | null,
-   *   live: () => { url: string | null, error: string | null },
-   * }} options
+   * @param {{ projection: { stateOf: (session: unknown) => any } | null }} options
    * The projection is a reader built by `projectionReader()`: whatever the
    * registry's `register()` resolved to, normalized to `stateOf(session)`.
    */
   constructor(options) {
     this.projection = options.projection
-    this.live = options.live
   }
 
   get size() {
@@ -78,15 +76,10 @@ export class SessionViews {
   get(exec) {
     const key = this.keyOf(exec)
     const cached = this.#cache.get(key)
-    if (cached) {
-      const stamped = this.#withLive(cached)
-      if (stamped !== cached) this.#cache.set(key, stamped)
-      return stamped
-    }
+    if (cached) return cached
     const restored = this.#restore(exec) ?? emptyView()
-    const stamped = this.#withLive(restored)
-    this.#cache.set(key, stamped)
-    return stamped
+    this.#cache.set(key, restored)
+    return restored
   }
 
   /**
@@ -96,9 +89,9 @@ export class SessionViews {
    */
   update(exec, next) {
     const key = this.keyOf(exec)
-    const stamped = this.#withLive({ ...emptyView(), ...next })
-    this.#cache.set(key, stamped)
-    return stamped
+    const state = { ...emptyView(), ...next, ui: { url: null, error: null } }
+    this.#cache.set(key, state)
+    return state
   }
 
   /** @param {string} sessionId */
@@ -108,13 +101,6 @@ export class SessionViews {
 
   clear() {
     this.#cache.clear()
-  }
-
-  /** @param {ReturnType<typeof emptyView>} view */
-  #withLive(view) {
-    const ui = this.live()
-    if (view.ui?.url === ui.url && view.ui?.error === ui.error) return view
-    return { ...view, ui }
   }
 
   /**

@@ -193,23 +193,30 @@ export class Bridge {
   }
 
   /**
-   * Search signal paths.
+   * Search signal names in one dump.
+   *
+   * `mode` is contains (default), prefix or exact, and `scope` narrows the
+   * search to one subtree, the same rules the desktop MCP server applies.
    * @param {string} path
    * @param {string} query
-   * @param {{ limit?: number, signal?: AbortSignal }} [options]
+   * @param {{ limit?: number, mode?: string, scope?: string, signal?: AbortSignal }} [options]
    */
   async find(path, query, options = {}) {
-    const response = await this.call(
-      { cmd: 'find', path, query, limit: options.limit ?? 50 },
-      { signal: options.signal },
-    )
+    const request = { cmd: 'find', path, query, limit: options.limit ?? 50 }
+    if (options.mode) request.mode = options.mode
+    if (options.scope) request.scope = options.scope
+    const response = await this.call(request, { signal: options.signal })
     const matches = Array.isArray(response.matches) ? response.matches : []
-    return matches
-      .map((match) => ({
-        path: String(match?.path ?? ''),
-        width: Number.isFinite(Number(match?.width)) ? Number(match.width) : null,
-      }))
-      .filter((match) => match.path.length > 0)
+    return {
+      total: Number.isFinite(Number(response.total)) ? Number(response.total) : matches.length,
+      truncated: response.truncated === true,
+      matches: matches
+        .map((match) => ({
+          path: String(match?.path ?? ''),
+          width: Number.isFinite(Number(match?.width)) ? Number(match.width) : null,
+        }))
+        .filter((match) => match.path.length > 0),
+    }
   }
 
   /**
@@ -234,6 +241,9 @@ export class Bridge {
       const changes = Array.isArray(wave.changes) ? wave.changes : []
       return {
         capped: wave.capped === true,
+        before: typeof wave.before === 'string' ? wave.before : null,
+        nextStart: wave.next_start == null ? null : Number(wave.next_start),
+        width: wave.width == null ? null : Number(wave.width),
         changes: changes.map((change) => ({
           time: Number(change?.t),
           value: String(change?.v ?? ''),
@@ -268,6 +278,116 @@ export class Bridge {
         return await this.#validateByPeeling(path, wanted, options)
       }
       throw error
+    }
+  }
+
+  /**
+   * Values of several signals at several times, one batch per time.
+   * @param {string} path
+   * @param {string[]} signals
+   * @param {number[]} times
+   * @param {{ show?: string, signal?: AbortSignal }} [options]
+   */
+  async values(path, signals, times, options = {}) {
+    const request = { cmd: 'values', path, signals, times }
+    if (options.show) request.show = options.show
+    const response = await this.call(request, { signal: options.signal })
+    const values = Array.isArray(response.values) ? response.values : []
+    return {
+      format: String(response.format ?? 'hex'),
+      values: values.map((entry) => ({
+        signal: String(entry?.signal ?? ''),
+        requestedTime: Number(entry?.requested_time),
+        valueTime: entry?.value_time == null ? null : Number(entry.value_time),
+        value: entry?.value == null ? null : String(entry.value),
+        found: entry?.found === true,
+      })),
+    }
+  }
+
+  /**
+   * Walk one signal for a rendered value, forwards or backwards.
+   * @param {string} path
+   * @param {string} signal
+   * @param {string} query
+   * @param {{ from?: number, backwards?: boolean, show?: string, signal?: AbortSignal }} [options]
+   */
+  async search(path, signal, query, options = {}) {
+    const request = { cmd: 'search', path, signal, query }
+    if (options.show) request.show = options.show
+    if (typeof options.from === 'number') request.from = options.from
+    if (options.backwards === true) request.backwards = true
+    const response = await this.call(request, { signal: options.signal })
+    return {
+      signal: String(response.signal ?? signal),
+      query: String(response.query ?? query),
+      backwards: response.backwards === true,
+      found: response.found === true,
+      time: response.time == null ? null : Number(response.time),
+      value: response.value == null ? null : String(response.value),
+    }
+  }
+
+  /**
+   * One streaming pass of counts and endpoints per signal.
+   * @param {string} path
+   * @param {string[]} signals
+   * @param {{ start?: number, end?: number, show?: string, signal?: AbortSignal }} [options]
+   */
+  async summarize(path, signals, options = {}) {
+    const request = { cmd: 'summarize', path, signals }
+    if (options.show) request.show = options.show
+    if (typeof options.start === 'number') request.start = options.start
+    if (typeof options.end === 'number') request.end = options.end
+    const response = await this.call(request, { signal: options.signal })
+    const list = Array.isArray(response.signals) ? response.signals : []
+    return {
+      start: Number(response.start ?? 0),
+      end: Number(response.end ?? 0),
+      format: String(response.format ?? 'hex'),
+      signals: list.map((entry) => ({
+        signal: String(entry?.signal ?? ''),
+        width: Number(entry?.width ?? 0),
+        changes: Number(entry?.changes ?? 0),
+        firstTime: entry?.first_time == null ? null : Number(entry.first_time),
+        lastTime: entry?.last_time == null ? null : Number(entry.last_time),
+        firstValue: entry?.first_value == null ? null : String(entry.first_value),
+        lastValue: entry?.last_value == null ? null : String(entry.last_value),
+      })),
+    }
+  }
+
+  /**
+   * Stream a range into a CSV plus a metadata sidecar.
+   * @param {string} path
+   * @param {string[]} signals
+   * @param {{ start?: number, end?: number, show?: string, maxRows?: number, maxBytes?: number, signal?: AbortSignal }} [options]
+   */
+  async extract(path, signals, options = {}) {
+    const request = { cmd: 'extract', path, signals }
+    if (options.show) request.show = options.show
+    if (typeof options.start === 'number') request.start = options.start
+    if (typeof options.end === 'number') request.end = options.end
+    if (typeof options.maxRows === 'number') request.max_rows = options.maxRows
+    if (typeof options.maxBytes === 'number') request.max_bytes = options.maxBytes
+    const response = await this.call(request, { signal: options.signal })
+    const list = Array.isArray(response.signals) ? response.signals : []
+    return {
+      start: Number(response.start ?? 0),
+      end: Number(response.end ?? 0),
+      format: String(response.format ?? 'hex'),
+      outputPath: String(response.output_path ?? ''),
+      metaPath: String(response.meta_path ?? ''),
+      rows: Number(response.rows ?? 0),
+      bytes: Number(response.bytes ?? 0),
+      truncated: response.truncated === true,
+      signals: list.map((entry) => ({
+        signal: String(entry?.signal ?? ''),
+        rows: Number(entry?.rows ?? 0),
+      })),
+      firstTime: response.first_time == null ? null : Number(response.first_time),
+      lastTime: response.last_time == null ? null : Number(response.last_time),
+      preview: Array.isArray(response.preview) ? response.preview.map(String) : [],
     }
   }
 

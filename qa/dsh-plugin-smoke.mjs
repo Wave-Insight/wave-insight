@@ -11,7 +11,8 @@ import { fileURLToPath } from 'node:url'
 import * as plugin from '../dsh-plugin/index.js'
 import { PLATFORMS, bundledNames, resolveAssets } from '../dsh-plugin/host/assets.js'
 import { viewSchema } from '../dsh-plugin/host/projection.js'
-import { WebBackend } from '../dsh-plugin/host/daemon.js'
+import { WebBackend, scanListening } from '../dsh-plugin/host/daemon.js'
+import { createTools } from '../dsh-plugin/host/tools.js'
 
 const root = path.resolve(fileURLToPath(new URL('..', import.meta.url)))
 const dump = path.join(root, 'qa', 'fixtures', 'wave.vcd')
@@ -119,6 +120,11 @@ function createHarness({ legacyRegister = false } = {}) {
     stateOf(session) {
       return readUnit('waveInsight', session)
     },
+    /** The client-facing projection view (where the live viewer URL lives). */
+    viewOf(session) {
+      const unit = units.get('waveInsight')
+      return unit.definition.wire.view(readUnit('waveInsight', session))
+    },
     fold(id, event) {
       const unit = units.get('waveInsight')
       const current = unit.states.get(id) ?? unit.definition.init({}, 0)
@@ -168,6 +174,11 @@ function createHarness({ legacyRegister = false } = {}) {
     on(name, handler) {
       if (name === 'session/disposed') disposed.push(handler)
       return () => {}
+    },
+    workingDirectory: {
+      get() {
+        return root
+      },
     },
     logger: { warn() {} },
   }
@@ -222,18 +233,23 @@ test('wave-insight host half', async (t) => {
       harness.tools.map((definition) => definition.name).sort(),
       [
         'add_signals',
+        'extract_changes',
         'find_declaration',
         'find_signals',
         'find_sources',
         'get_changes',
         'get_diagnostics',
+        'get_values',
         'list_modules',
         'list_waveform',
         'load_sources',
         'load_waveform',
         'remove_signals',
+        'search_value',
         'set_cursors',
         'set_time_range',
+        'summarize_signals',
+        'zoom_to_cursors',
       ],
     )
     for (const definition of harness.tools) {
@@ -244,6 +260,11 @@ test('wave-insight host half', async (t) => {
     }
     assert.equal(harness.promptSections.length, 1)
     assert.equal(harness.promptSections[0].name, 'wave-insight')
+    // The prompt has to keep the zoom/cursor distinction the model needs: a
+    // request to "zoom" must not send it to the marker-only cursor tool.
+    assert.match(harness.promptSections[0].text, /set_time_range and zoom_to_cursors change the visible window/)
+    assert.match(harness.promptSections[0].text, /set_cursors only marks two times/)
+    assert.match(harness.promptSections[0].text, /get_values reads signals at times/)
   })
 
   await t.test('a tool that needs a dump fails with a code instead of a fake success', async () => {
@@ -261,13 +282,19 @@ test('wave-insight host half', async (t) => {
     assert.equal(loaded.value.state.dump.signalCount, 21)
     assert.deepEqual(loaded.value.state.visible, { start: 5, end: 1600 })
     assert.equal(loaded.value.state.rows.length, 20)
-    assert.ok(loaded.value.state.ui.url || loaded.value.state.ui.error, 'the viewer reports a URL or a reason')
+    // The tool value goes to the model (and to PTC programs), so it must not
+    // carry the Host's per-process viewer token. Only the client projection
+    // view has the live URL.
+    assert.equal(loaded.value.state.ui.url, null, 'a tool value never carries the viewer token')
     assert.equal(loaded.meta.waveInsight.state.ui.url, null, 'the viewer URL is not persisted to the log')
+    const clientView = harness.handle.viewOf({ id: 'smoke' })
+    assert.ok(clientView.ui.url || clientView.ui.error, 'the client view reports a live URL or a reason')
 
     const state = fold(loaded.meta)
     assert.equal(state.dump.name, 'wave.vcd')
     assert.deepEqual(state.rows, loaded.value.state.rows)
-    assert.equal(state.ui.url, loaded.value.state.ui.url)
+    assert.equal(state.ui.url, null, 'the durable projection state never carries the viewer URL')
+    assert.ok(harness.handle.viewOf({ id: 'smoke' }).ui.url || harness.handle.viewOf({ id: 'smoke' }).ui.error, 'the client view stamps the current URL')
   })
 
   await t.test('a stale viewer URL in the log never reaches the panel', () => {
@@ -281,8 +308,10 @@ test('wave-insight host half', async (t) => {
       },
     }
     const state = fold(stale)
-    assert.notEqual(state.ui.url, 'http://127.0.0.1:1/')
-    assert.equal(state.ui.url, harness.handle.stateOf({ id: 'smoke' }).ui.url)
+    assert.equal(state.ui.url, null, 'a stale URL in the log never reaches durable state')
+    const view = harness.handle.viewOf({ id: 'smoke' })
+    assert.notEqual(view.ui.url, 'http://127.0.0.1:1/')
+    assert.ok(view.ui.url || view.ui.error, 'the client view uses the current viewer instead of the stale log value')
   })
 
   await t.test('the projection ignores failed results', async () => {
@@ -295,6 +324,19 @@ test('wave-insight host half', async (t) => {
     const found = await call('find_signals', { query: 'clk' })
     assert.match(found.value.summary, /top\.clk/)
     assert.equal(found.value.state, null, 'a pure lookup does not rewrite the view')
+  })
+
+  await t.test('find_signals supports the MCP modes and scope', async () => {
+    const exact = await call('find_signals', { query: 'clk', mode: 'exact' })
+    assert.match(exact.value.summary, /top\.clk/)
+    const scoped = await call('find_signals', { query: 'active', scope: 'top.u_cpu16' })
+    assert.match(scoped.value.summary, /top\.u_cpu16\.active/)
+    const outside = await call('find_signals', { query: 'nope', scope: 'top.u_cpu16' })
+    assert.match(outside.value.summary, /no signal name matches/)
+    await assert.rejects(
+      () => call('find_signals', { query: 'clk', mode: 'fuzzy' }),
+      (error) => error.code === 'INVALID_ARGS',
+    )
   })
 
   await t.test('add_signals validates, deduplicates and reports unknown paths', async () => {
@@ -326,16 +368,106 @@ test('wave-insight host half', async (t) => {
     await assert.rejects(() => call('set_cursors', { one: 'later' }), (error) => error.code === 'INVALID_ARGS')
   })
 
+  await t.test('zoom_to_cursors zooms the region between the cursors', async () => {
+    await call('set_cursors', { one: 1200, two: 300 })
+    const zoomed = await call('zoom_to_cursors', {})
+    assert.deepEqual(zoomed.value.state.visible, { start: 300, end: 1200 }, 'a reversed pair is swapped')
+    assert.deepEqual(zoomed.value.state.cursors, { one: 1200, two: 300 }, 'zooming moves the window, not the cursors')
+    assert.match(zoomed.value.summary, /zoomed to 300\.\.1200/)
+
+    // One cursor is not a region; an empty pair is not one either.
+    await call('set_cursors', { clear: true })
+    await assert.rejects(() => call('zoom_to_cursors', {}), (error) => error.code === 'CURSORS_NOT_SET')
+    await call('set_cursors', { one: 800, two: 800 })
+    await assert.rejects(() => call('zoom_to_cursors', {}), (error) => error.code === 'EMPTY_CURSOR_RANGE')
+    await call('set_cursors', { clear: true })
+  })
+
   await t.test('get_changes returns bounded time/value pairs and deduplicates signals', async () => {
-    const changes = await call('get_changes', { signals: ['top.clk', 'top.clk'], start: 5, end: 1600, max: 8 })
+    const changes = await call('get_changes', { signals: ['top.clk', 'top.clk'], start: 5, end: 1600, max: 1 })
     assert.equal(changes.value.values.length, 1, 'duplicate paths collapse to one signal')
     assert.ok(changes.value.values[0].changes.length > 0)
     assert.ok(changes.value.values[0].changes.length <= 24)
     assert.equal(typeof changes.value.values[0].changes[0].time, 'number')
     assert.equal(typeof changes.value.values[0].changes[0].value, 'string')
+    // The window's starting value and the paging hint match the MCP answer:
+    // without them a capped signal has no continuation point.
+    assert.ok(changes.value.values[0].before === null || typeof changes.value.values[0].before === 'string')
+    assert.equal(changes.value.values[0].capped, true, 'max 1 caps a clock that toggles in the window')
+    assert.equal(typeof changes.value.values[0].nextStart, 'number')
+    assert.match(changes.value.summary, /continue at \d+/)
     const rendered = changes.tool.output.render({}, changes.value)
     assert.ok(rendered.length >= 2, 'the model sees the value pairs as text')
     assert.match(rendered[1].text, /top\.clk: \d+=/)
+  })
+
+  await t.test('get_values reads a batch of times in the requested format', async () => {
+    const values = await call('get_values', { signals: ['top.clk'], times: [100, 1600], format: 'uint' })
+    assert.match(values.value.summary, /2 value\(s\)/)
+    assert.match(values.value.text, /top\.clk @100 = [01]/)
+    assert.match(values.value.text, /top\.clk @1600 = [01]/)
+    assert.equal(values.value.state, null, 'a data read does not change the panel')
+
+    // An explicit path reads a file in a session that never loaded a dump.
+    const fresh = await call(
+      'get_values',
+      { path: dump, signals: ['top.clk'], times: [100], format: 'uint' },
+      makeExec('fresh-data-session'),
+    )
+    assert.match(fresh.value.summary, /1\/1 value\(s\) found/)
+    assert.equal(fresh.value.state, null)
+  })
+
+  await t.test('relative paths resolve against the session working directory', async () => {
+    const relativeDump = path.relative(root, dump)
+    const values = await call(
+      'get_values',
+      { path: relativeDump, signals: ['top.clk'], times: [100], format: 'uint' },
+      makeExec('relative-data'),
+    )
+    assert.match(values.value.summary, /1\/1 value\(s\) found/)
+    const loaded = await call('load_waveform', { path: relativeDump }, makeExec('relative-load'))
+    assert.equal(loaded.value.state.dump.path, dump, 'the loaded dump keeps its absolute path')
+  })
+
+  await t.test('search_value walks a signal for a rendered value', async () => {
+    const found = await call('search_value', { signal: 'top.clk', query: '1', format: 'uint' })
+    assert.match(found.value.summary, /top\.clk = 1 at \d+/)
+    const miss = await call('search_value', { signal: 'top.clk', query: 'x', format: 'uint' })
+    assert.match(miss.value.summary, /no value/)
+    await assert.rejects(
+      () => call('search_value', { signal: 'top.nope', query: '1' }),
+      (error) => error.code === 'HELPER_ERROR',
+    )
+  })
+
+  await t.test('summarize_signals counts a range in one pass', async () => {
+    const summary = await call('summarize_signals', { signals: ['top.clk'], start: 5, end: 1600, format: 'uint' })
+    assert.match(summary.value.summary, /1 signal\(s\) over 5\.\.1600/)
+    assert.match(summary.value.text, /top\.clk: \d+ change\(s\)/)
+    assert.equal(summary.value.state, null)
+  })
+
+  await t.test('extract_changes writes a bounded CSV with a sidecar', async () => {
+    const extracted = await call('extract_changes', {
+      signals: ['top.clk'],
+      start: 5,
+      end: 1600,
+      max_rows: 3,
+      format: 'uint',
+    })
+    assert.match(extracted.value.summary, /wrote 3 row\(s\)/)
+    assert.match(extracted.value.summary, /truncated by a budget/)
+    assert.match(extracted.value.text, /first rows:/)
+    const output = / to (.+?)(?: \(truncated|$)/.exec(extracted.value.summary)?.[1]
+    assert.ok(output, extracted.value.summary)
+    const rows = fs.readFileSync(output, 'utf8').trimEnd().split('\n')
+    assert.equal(rows[0], 'time,signal,value')
+    assert.equal(rows.length, 4, 'header plus the three budgeted rows')
+    fs.rmSync(output)
+    const meta = output.slice(0, -4) + '.meta.json'
+    assert.ok(fs.existsSync(meta), meta)
+    fs.rmSync(meta)
   })
 
   await t.test('remove_signals reports rows that were not shown', async () => {
@@ -349,6 +481,7 @@ test('wave-insight host half', async (t) => {
     const listed = await call('list_waveform', {})
     assert.match(listed.value.summary, /wave\.vcd \(VCD\)/)
     assert.match(listed.value.summary, /range/)
+    assert.match(listed.value.summary, /dump 5\.\.1600/)
   })
 
   await t.test('malformed arguments fail with INVALID_ARGS, not a broken view', async () => {
@@ -401,6 +534,57 @@ test('wave-insight host half', async (t) => {
   })
 })
 
+test('a cancelled companion-RTL scan aborts the load', async () => {
+  const controller = new AbortController()
+  const reason = new Error('cancelled while scanning companion RTL')
+  const bridge = {
+    async open() {
+      return {
+        name: 'wave.vcd',
+        path: '/dumps/wave.vcd',
+        format: 'VCD',
+        timescale: '1ns',
+        timeRange: { start: 0, end: 10 },
+        signalCount: 1,
+        signals: ['top.clk'],
+      }
+    },
+    async sources(_path, options) {
+      controller.abort(reason)
+      throw options.signal.reason
+    },
+  }
+  let updated = false
+  const sessions = {
+    get() {
+      return { dump: null, rows: [], visible: null, cursors: { one: null, two: null }, sources: [], status: '' }
+    },
+    update() {
+      updated = true
+      return {}
+    },
+  }
+  const tools = createTools({
+    bridge,
+    sessions,
+    daemon: { ready: async () => null, clientUrl: null, error: null },
+  })
+  const load = tools.find((definition) => definition.name === 'load_waveform')
+  await assert.rejects(
+    () => load.execute({ path: '/dumps/wave.vcd' }, { agent: { session: { id: 'cancel' } }, signal: controller.signal }),
+    (error) => error === reason,
+  )
+  assert.equal(updated, false, 'a cancelled load must not update the session view')
+})
+
+test('the viewer handshake survives a LISTENING line split across chunks', () => {
+  const first = scanListening('', 'starting\nLISTEN')
+  assert.equal(first.port, null)
+  const second = scanListening(first.tail, 'ING 4321 abcdef0123456789\n')
+  assert.equal(second.port, 4321)
+  assert.equal(second.token, 'abcdef0123456789')
+})
+
 test('the design tools explain the sources behind a waveform', async (t) => {
   // The design half reads Verilog/SystemVerilog through the same library the
   // source pane uses, so a model and the viewer cannot disagree about where a
@@ -409,10 +593,10 @@ test('the design tools explain the sources behind a waveform', async (t) => {
   const local = createHarness()
   await plugin.apply(local.ctx, {})
   const exec = makeExec('design')
-  const call = async (name, args) => {
+  const call = async (name, args, runExec = exec) => {
     const tool = local.tools.find((definition) => definition.name === name)
     assert.ok(tool, `tool ${name} is registered`)
-    return tool.execute(args, exec)
+    return tool.execute(args, runExec)
   }
   const sources = [path.join(root, 'qa', 'fixtures', 'top.sv'), path.join(root, 'qa', 'fixtures', 'cpu.sv')]
 
@@ -423,6 +607,11 @@ test('the design tools explain the sources behind a waveform', async (t) => {
     assert.match(listed.summary, /output logic \[15:0\] result/)
     assert.match(listed.summary, /instances: cpu u_cpu, cpu u_cpu16/)
     assert.equal(listed.state, null, 'a pure lookup does not rewrite the panel view')
+
+    // A relative path resolves against the session working directory, not the
+    // Host process cwd.
+    const relative = await call('list_modules', { paths: ['qa/fixtures/top.sv', 'qa/fixtures/cpu.sv'] })
+    assert.match(relative.summary, /2 modules in 2 file\(s\)/)
   })
 
   await t.test('find_declaration locates a hierarchical signal and its references', async () => {
@@ -450,6 +639,18 @@ test('the design tools explain the sources behind a waveform', async (t) => {
   await t.test('find_sources answers the companion scan, empty or not', async () => {
     const found = await call('find_sources', { path: path.join(root, 'qa', 'fixtures', 'wave.vcd') })
     assert.match(found.summary, /no companion RTL next to wave\.vcd/)
+
+    // Regression: a non-empty path list used to reach renderValues as
+    // strings and threw `item.changes is undefined`, failing the tool call.
+    const companion = path.join(root, 'qa', 'fixtures', 'companion', 'simWorkspace', 'run', 'wave.vcd')
+    const tool = local.tools.find((definition) => definition.name === 'find_sources')
+    const value = await tool.execute({ path: companion }, exec)
+    assert.match(value.summary, /2 sources next to wave\.vcd/)
+    assert.equal(value.values.length, 2)
+    const rendered = tool.output.render({}, value)
+    assert.match(rendered[1].text, /cpu\.sv/)
+    assert.match(rendered[1].text, /top\.v/)
+    assert.match(rendered[1].text, /rtl/)
   })
 
   await t.test('load_waveform opens the companion RTL next to the dump', async () => {
@@ -464,25 +665,40 @@ test('the design tools explain the sources behind a waveform', async (t) => {
     assert.equal(loaded.state.sources.length, 2)
     assert.ok(loaded.state.sources.every((source) => source.includes(`rtl${path.sep}`) || source.includes('rtl/')))
 
-    // A dump with nothing beside it still loads, with no sources.
-    const plain = await call('load_waveform', { path: path.join(root, 'qa', 'fixtures', 'wave.vcd') })
+    // A dump with nothing beside it still loads, with no sources (fresh session).
+    const plain = await call(
+      'load_waveform',
+      { path: path.join(root, 'qa', 'fixtures', 'wave.vcd') },
+      makeExec('design-plain'),
+    )
     assert.deepEqual(plain.state.sources, [], 'a dump without companion RTL opens no sources')
     assert.doesNotMatch(plain.summary, /companion RTL/)
+
+    // Loading another dump in the same session keeps the viewer's already-open
+    // sources in the durable list: the desktop design database never clears
+    // them, so the panel and the tools have to agree.
+    const replaced = await call('load_waveform', { path: path.join(root, 'qa', 'fixtures', 'wave.vcd') })
+    assert.equal(replaced.state.sources.length, 2, 'sources already open in the viewer stay in the view')
+    assert.doesNotMatch(replaced.summary, /companion RTL/)
   })
   await t.test('load_sources opens the sources the design tools read', async () => {
-    const view = {
-      ...harness.handle.stateOf({ id: 'design' }),
-    }
+    const sourcesExec = makeExec('sources')
     const opened = await call('load_sources', {
       paths: [path.join(root, 'qa', 'fixtures', 'top.sv'), path.join(root, 'qa', 'fixtures', 'cpu.sv')],
-    })
+    }, sourcesExec)
     assert.match(opened.summary, /opened 2 sources/)
     assert.equal(opened.state.sources.length, 2)
     assert.ok(opened.state.sources.every((source) => source.endsWith('.sv')))
 
-    const again = await call('load_sources', { paths: [path.join(root, 'qa', 'fixtures', 'top.sv')] })
+    const again = await call('load_sources', { paths: [path.join(root, 'qa', 'fixtures', 'top.sv')] }, sourcesExec)
     assert.match(again.summary, /opened 0 sources, 1 already open/)
     assert.equal(again.state.sources.length, 2, 're-opening a file does not duplicate it')
+
+    await assert.rejects(
+      () => call('load_sources', { paths: ['README.md'] }, sourcesExec),
+      (error) => error.code === 'INVALID_ARGS',
+      'only Verilog/SystemVerilog sources may be opened',
+    )
   })
 
   await t.test('the projection carries the source list across a restart', async () => {
@@ -506,6 +722,11 @@ test('the design tools explain the sources behind a waveform', async (t) => {
     await assert.rejects(
       () => call('list_modules', { paths: [] }),
       (error) => error.code === 'INVALID_ARGS',
+    )
+    await assert.rejects(
+      () => call('list_modules', { paths: ['README.md'] }),
+      (error) => error.code === 'INVALID_ARGS',
+      'the design tools only accept Verilog/SystemVerilog sources',
     )
   })
 
@@ -561,7 +782,9 @@ test('a resumed session restores its dump on every registry shape', async (t) =>
       assert.equal(listed.state.dump?.name, 'wave.vcd', 'the resumed session starts from the durable dump')
       assert.deepEqual(listed.state.rows, stale.rows, 'the restored rows come from the log')
       assert.deepEqual(listed.state.visible, stale.visible, 'the restored window comes from the log')
-      assert.notEqual(listed.state.ui?.url, stale.ui.url, 'the stale viewer URL never reaches the panel')
+      assert.equal(listed.state.ui?.url, null, 'the restored state never carries the stale viewer URL')
+      const clientView = local.handle.viewOf({ id: 'resumed' })
+      assert.notEqual(clientView.ui.url, stale.ui.url, 'the client view stamps the current viewer URL')
 
       const added = await (async () => {
         const tool = local.tools.find((definition) => definition.name === 'add_signals')
@@ -612,7 +835,7 @@ test('a wiring that cannot read the projection says so instead of pretending', a
     // A projection that is missing, or one that is not a reader at all (the
     // regression: the raw effect disposer), must not fail silently.
     for (const projection of [null, () => {}]) {
-      const sessions = new SessionViews({ projection, live: () => ({ url: null, error: null }) })
+      const sessions = new SessionViews({ projection })
       const view = sessions.get({ agent: { session: { id: 'resumed' } } })
       assert.equal(view.dump, null, 'no reader means an empty view')
     }

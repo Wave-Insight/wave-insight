@@ -27,6 +27,7 @@ use super::data::{
     AgentData, MAX_CHANGES_PER_SIGNAL, MAX_EXTRACT_SIGNALS, MAX_SIGNALS_PER_QUERY,
     MAX_SIGNAL_MATCHES, MAX_TIMES_PER_QUERY,
 };
+use super::design;
 use super::extract::{self, ExtractRequest};
 
 /// The tool server. Cloned by the streamable HTTP service for every request.
@@ -168,10 +169,14 @@ impl AgentHandler {
         let data = Arc::clone(&self.data);
         let result = tokio::task::spawn_blocking(move || {
             let (id, info) = data.open_path(&path)?;
-            let start = args
-                .start
-                .unwrap_or_else(|| info.time_range.map(|range| range.start).unwrap_or(0));
-            let end = args.end.or_else(|| info.time_range.map(|range| range.end));
+            let (start, end) = match (args.start, args.end) {
+                // A reversed pair is swapped, like the DSH plugin's get_changes.
+                (Some(a), Some(b)) if a > b => (b, Some(a)),
+                (a, b) => (
+                    a.unwrap_or_else(|| info.time_range.map(|range| range.start).unwrap_or(0)),
+                    b.or_else(|| info.time_range.map(|range| range.end)),
+                ),
+            };
             let result = data.changes(id, &args.signals, start, end, cap, &format, info)?;
             serde_json::to_value(result).map_err(|error| error.to_string())
         })
@@ -308,18 +313,15 @@ impl AgentHandler {
     }
 
     async fn set_time_range(&self, args: SetTimeRangeArgs) -> Result<String, String> {
-        if args.start > args.end {
-            return Err(format!(
-                "the range is empty: start {} is after end {}",
-                args.start, args.end
-            ));
-        }
+        // A reversed pair is swapped, the same rule the DSH plugin's tool uses.
+        let (start, end) = if args.start > args.end {
+            (args.end, args.start)
+        } else {
+            (args.start, args.end)
+        };
         let result = self
             .bridge
-            .request(UiCommand::SetTimeRange {
-                start: args.start,
-                end: args.end,
-            })
+            .request(UiCommand::SetTimeRange { start, end })
             .await?;
         let UiResult::SetTimeRange(result) = result else {
             return Err("the window answered a range request with something else".to_string());
@@ -343,6 +345,70 @@ impl AgentHandler {
         };
         serde_json::to_string(&result).map_err(|error| error.to_string())
     }
+
+    async fn zoom_to_cursors(&self) -> Result<String, String> {
+        let result = self.bridge.request(UiCommand::ZoomToCursors).await?;
+        let UiResult::ZoomToCursors(result) = result else {
+            return Err("the window answered a zoom request with something else".to_string());
+        };
+        serde_json::to_string(&result).map_err(|error| error.to_string())
+    }
+
+    // --- design tools -----------------------------------------------------
+
+    async fn find_sources(&self, args: FindSourcesArgs) -> Result<String, String> {
+        let dump = self.resolve_path(args.path).await?;
+        Ok(design::find_sources(&dump).to_string())
+    }
+
+    async fn list_modules(&self, args: ListModulesArgs) -> Result<String, String> {
+        let paths = args.paths;
+        let dump = if paths.is_none() {
+            Some(self.resolve_path(args.dump).await?)
+        } else {
+            None
+        };
+        let limit = args.limit;
+        let answer = tokio::task::spawn_blocking(move || {
+            design::modules(paths.as_deref(), dump.as_deref(), limit)
+        })
+        .await
+        .map_err(|error| format!("list_modules: the parse task failed: {error}"))??;
+        Ok(answer.to_string())
+    }
+
+    async fn find_declaration(&self, args: FindDeclarationArgs) -> Result<String, String> {
+        let paths = args.paths;
+        let dump = if paths.is_none() {
+            Some(self.resolve_path(args.dump).await?)
+        } else {
+            None
+        };
+        let signal = args.signal;
+        let top = args.top;
+        let answer = tokio::task::spawn_blocking(move || {
+            design::declaration(paths.as_deref(), dump.as_deref(), &signal, top.as_deref())
+        })
+        .await
+        .map_err(|error| format!("find_declaration: the parse task failed: {error}"))??;
+        Ok(answer.to_string())
+    }
+
+    async fn get_diagnostics(&self, args: GetDiagnosticsArgs) -> Result<String, String> {
+        let paths = args.paths;
+        let dump = if paths.is_none() {
+            Some(self.resolve_path(args.dump).await?)
+        } else {
+            None
+        };
+        let top = args.top;
+        let answer = tokio::task::spawn_blocking(move || {
+            design::diagnostics(paths.as_deref(), dump.as_deref(), top.as_deref())
+        })
+        .await
+        .map_err(|error| format!("get_diagnostics: the parse task failed: {error}"))??;
+        Ok(answer.to_string())
+    }
 }
 
 impl ServerHandler for AgentHandler {
@@ -357,9 +423,14 @@ impl ServerHandler for AgentHandler {
              Times are the dump's own ticks (see `timescale` for their unit) and every \
              range is inclusive on both ends. Typical flow: `list_dumps` -> \
              `find_signals` -> `get_values` / `get_changes` -> `extract_changes` for a \
-             long range. `add_signals`, `remove_signals`, `set_time_range` and \
-             `set_cursors` change what the window shows; they need an absolute path for \
-             a dump that was opened without one.",
+             long range. `add_signals`, `remove_signals`, `set_time_range`, \
+             `set_cursors` and `zoom_to_cursors` change what the window shows and act on \
+             the displayed dump (they take no path). `set_time_range` and \
+             `zoom_to_cursors` change the visible window (the zoom); `set_cursors` only \
+             marks two times and never zooms. The read-only design tools \
+             (`find_sources`, `list_modules`, `find_declaration`, `get_diagnostics`) read \
+             the RTL behind a waveform: give `paths`, or `dump` (defaults to the displayed \
+             dump's companion RTL).",
         )
     }
 
@@ -404,6 +475,11 @@ impl AgentHandler {
             "remove_signals" => self.remove_signals(parse(arguments)?).await,
             "set_time_range" => self.set_time_range(parse(arguments)?).await,
             "set_cursors" => self.set_cursors(parse(arguments)?).await,
+            "zoom_to_cursors" => self.zoom_to_cursors().await,
+            "find_sources" => self.find_sources(parse(arguments)?).await,
+            "list_modules" => self.list_modules(parse(arguments)?).await,
+            "find_declaration" => self.find_declaration(parse(arguments)?).await,
+            "get_diagnostics" => self.get_diagnostics(parse(arguments)?).await,
             other => Err(format!("unknown tool '{other}'")),
         }
     }
@@ -485,9 +561,9 @@ fn tool_definitions() -> Vec<Tool> {
         tool(
             "get_changes",
             "The value changes of several signals inside a time range, capped per signal. \
-             `capped: true` means the cap stopped the collection and `next_start` is where \
-             to continue. Narrow the range instead of raising the cap when the answer is \
-             large; use extract_changes for a whole trace.",
+             A reversed start/end pair is swapped. `capped: true` means the cap stopped the \
+             collection and `next_start` is where to continue. Narrow the range instead of \
+             raising the cap when the answer is large; use extract_changes for a whole trace.",
             json!({
                 "type": "object",
                 "properties": {
@@ -615,8 +691,11 @@ fn tool_definitions() -> Vec<Tool> {
         ),
         tool(
             "set_time_range",
-            "Show the range [start, end] of the displayed dump (inclusive, in raw ticks). \
-             The range is clamped to the dump and the answer reports what was applied.",
+            "Zoom the displayed dump to [start, end] (inclusive, in raw ticks): the viewer \
+             redraws so that window fills the wave. A reversed pair is swapped, the range is \
+             clamped to the dump, and the answer reports what was applied. This and \
+             zoom_to_cursors are the only tools that change the visible time window; \
+             set_cursors never zooms.",
             json!({
                 "type": "object",
                 "properties": {
@@ -629,9 +708,13 @@ fn tool_definitions() -> Vec<Tool> {
         ),
         tool(
             "set_cursors",
-            "Place or clear the two time cursors of the displayed dump. Each of `one`/`two` \
-             is either {\"time\": <tick>} or {\"clear\": true}; omit one to leave it alone. \
-             Cursors are limited to i32 time steps; use set_time_range for larger times.",
+            "Place or clear the two time cursors of the displayed dump. Cursors are markers, \
+             not a zoom: each row shows its value at each cursor and the delta between them, \
+             but the visible window does not change. To zoom, call set_time_range, or \
+             zoom_to_cursors to fill the wave with the region between the cursors. Each of \
+             `one`/`two` is either {\"time\": <tick>} or {\"clear\": true}; omit one to leave \
+             it alone. Cursors are limited to i32 time steps; use set_time_range for larger \
+             times.",
             json!({
                 "type": "object",
                 "properties": {
@@ -651,6 +734,89 @@ fn tool_definitions() -> Vec<Tool> {
                 "additionalProperties": false
             }),
         ),
+        tool(
+            "zoom_to_cursors",
+            "Zoom the displayed dump to the region between its two time cursors: the same \
+             visible-window change set_time_range makes, with the cursor pair as the bounds. \
+             Both cursors must already be set with set_cursors; a reversed pair is swapped. \
+             Cursors themselves never zoom.",
+            json!({ "type": "object", "properties": {}, "additionalProperties": false }),
+        ),
+        tool(
+            "find_sources",
+            "List the Verilog/SystemVerilog sources a simulator wrote next to a dump (the \
+             SpinalHDL rtl/ layout, plus generated/ and verilog/ aliases, looked for in the \
+             dump directory and the two above it). `path` defaults to the displayed dump. \
+             Read-only.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "Waveform file whose companion RTL to list; defaults to the displayed dump." }
+                },
+                "additionalProperties": false
+            }),
+        ),
+        tool(
+            "list_modules",
+            "Parse Verilog/SystemVerilog sources and report the module definitions: name, file \
+             and line, ports with direction/kind/width, and the child instances. Give `paths`, \
+             or `dump` (a waveform whose companion RTL should be parsed); without either it \
+             uses the displayed dump's companion RTL. `limit` caps the list at 400.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "paths": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "Absolute .v/.sv paths to parse."
+                    },
+                    "dump": { "type": "string", "description": "Waveform path whose companion RTL should be parsed." },
+                    "limit": { "type": "integer", "minimum": 1, "maximum": 400 }
+                },
+                "additionalProperties": false
+            }),
+        ),
+        tool(
+            "find_declaration",
+            "Locate one hierarchical signal: its declaration span, module and instance, and \
+             every span that drives or reads it. Give `paths` or `dump` (defaults to the \
+             displayed dump's companion RTL) and `signal`; `top` names the module to \
+             elaborate when the design has several.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "paths": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "Absolute .v/.sv paths to parse."
+                    },
+                    "dump": { "type": "string", "description": "Waveform whose companion RTL should be parsed." },
+                    "signal": { "type": "string", "description": "Hierarchical signal path, e.g. top.u_cpu.pc." },
+                    "top": { "type": "string", "description": "Module to elaborate as the design root." }
+                },
+                "required": ["signal"],
+                "additionalProperties": false
+            }),
+        ),
+        tool(
+            "get_diagnostics",
+            "Report what the parser or the elaborator could not resolve for the given sources, \
+             with a file:line:col span per entry. Give `paths` or `dump` (defaults to the \
+             displayed dump's companion RTL); `top` adds the elaborator's diagnostics.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "paths": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "Absolute .v/.sv paths to parse."
+                    },
+                    "dump": { "type": "string", "description": "Waveform whose companion RTL should be parsed." },
+                    "top": { "type": "string", "description": "Module to elaborate as the design root." }
+                },
+                "additionalProperties": false
+            }),
+        ),
     ]
 }
 
@@ -659,6 +825,43 @@ fn tool_definitions() -> Vec<Tool> {
 #[cfg(test)]
 pub fn tool_names() -> Vec<&'static str> {
     super::TOOL_NAMES.to_vec()
+}
+
+#[derive(Debug, Deserialize)]
+struct FindSourcesArgs {
+    #[serde(default)]
+    path: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ListModulesArgs {
+    #[serde(default)]
+    paths: Option<Vec<String>>,
+    #[serde(default)]
+    dump: Option<String>,
+    #[serde(default)]
+    limit: Option<usize>,
+}
+
+#[derive(Debug, Deserialize)]
+struct FindDeclarationArgs {
+    #[serde(default)]
+    paths: Option<Vec<String>>,
+    #[serde(default)]
+    dump: Option<String>,
+    signal: String,
+    #[serde(default)]
+    top: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GetDiagnosticsArgs {
+    #[serde(default)]
+    paths: Option<Vec<String>>,
+    #[serde(default)]
+    dump: Option<String>,
+    #[serde(default)]
+    top: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -813,7 +1016,12 @@ mod tests {
                     "add_signals",
                     "remove_signals",
                     "set_time_range",
-                    "set_cursors"
+                    "set_cursors",
+                    "zoom_to_cursors",
+                    "find_sources",
+                    "list_modules",
+                    "find_declaration",
+                    "get_diagnostics"
                 ]
                 .contains(&name),
                 "{name} is listed but not dispatched"

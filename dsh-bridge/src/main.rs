@@ -9,9 +9,17 @@
 //!
 //! * `ping`     -> `{ ok, version }`
 //! * `open`     -> dump summary plus the first `limit` signal paths
-//! * `find`     -> signal paths matching a case-insensitive substring
+//! * `find`     -> signal names matching contains/prefix/exact, optionally scoped
 //! * `validate` -> which of the given paths exist, without decoding any value
-//! * `wave`     -> bounded time/value changes for the given paths
+//! * `wave`     -> bounded time/value changes, the window's start value and the
+//!   paging hint a capped signal continues from
+//! * `values`   -> values of up to 32 signals at up to 256 times
+//! * `search`   -> a forward or backward value search in one signal
+//! * `summarize`-> one streaming pass of counts and endpoints per signal
+//! * `extract`  -> stream a range into a CSV and a metadata sidecar
+//!
+//! `find` and `wave` answer the same questions as the desktop MCP server's
+//! `find_signals` and `get_changes`, so the two AI surfaces do not drift.
 //!
 //! The design (source) side reads Verilog/SystemVerilog with the same library
 //! the viewer uses, so the two answer alike. Each command parses the sources
@@ -30,6 +38,8 @@
 //! carries the library's actionable text (put `fsdb2vcd` on PATH or set
 //! `WAVE_INSIGHT_FSDB2VCD`).
 
+mod query;
+
 use serde_json::{json, Value};
 use std::io::{self, BufRead, Write};
 use std::path::Path;
@@ -45,7 +55,7 @@ fn err(message: impl Into<String>) -> Value {
 /// (truncated with an explicit width marker); real, string and event values
 /// have no bit pattern and use the library's plain textual form instead of a
 /// Rust `Debug` dump.
-fn value_text(value: &WaveValue, width: u32) -> String {
+pub(crate) fn value_text(value: &WaveValue, width: u32) -> String {
     if let Some(bits) = value.to_bit_string() {
         let count = bits.chars().count();
         if count <= 128 {
@@ -76,7 +86,20 @@ fn open_dump(path: &str) -> Result<Waveform, String> {
         .map_err(|error| format!("failed to open {path}: {}", error.message()))
 }
 
-fn signal_names(request: &Value) -> Vec<String> {
+/// Open the dump, run one data command, and turn both failure kinds into the
+/// helper's JSON error line.
+fn with_dump(path: &str, run: impl FnOnce(&Waveform) -> Result<Value, String>) -> Value {
+    let wf = match open_dump(path) {
+        Ok(wf) => wf,
+        Err(message) => return err(message),
+    };
+    match run(&wf) {
+        Ok(value) => value,
+        Err(message) => err(message),
+    }
+}
+
+pub(crate) fn signal_names(request: &Value) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
     if let Some(items) = request.get("signals").and_then(Value::as_array) {
         for item in items.iter().filter_map(Value::as_str) {
@@ -442,21 +465,66 @@ fn handle(request: &Value) -> Value {
                 .get("query")
                 .and_then(Value::as_str)
                 .unwrap_or("")
+                .trim()
                 .to_ascii_lowercase();
+            if query.is_empty() {
+                return err("find needs \"query\": a signal name (or part of one)");
+            }
+            // The mode and scope match the desktop MCP server's find_signals:
+            // the query is compared against the local signal name, not the
+            // full path, and a scope narrows it to one subtree.
+            let mode = request
+                .get("mode")
+                .and_then(Value::as_str)
+                .unwrap_or("contains")
+                .trim()
+                .to_ascii_lowercase();
+            if !matches!(mode.as_str(), "" | "contains" | "prefix" | "exact") {
+                return err(format!(
+                    "unknown match mode '{mode}' (expected contains, prefix or exact)"
+                ));
+            }
+            let matches_name = |name: &str| match mode.as_str() {
+                "" | "contains" => name.contains(&query),
+                "prefix" => name.starts_with(&query),
+                "exact" => name == query,
+                _ => false,
+            };
+            let scope = request
+                .get("scope")
+                .and_then(Value::as_str)
+                .map(|scope| scope.trim_matches('.').to_ascii_lowercase())
+                .filter(|scope| !scope.is_empty());
             let limit = request
                 .get("limit")
                 .and_then(Value::as_u64)
                 .unwrap_or(100)
                 .min(500) as usize;
-            let matches: Vec<Value> = wf
-                .hierarchy()
-                .signals()
-                .iter()
-                .filter(|signal| signal.path().to_ascii_lowercase().contains(&query))
-                .take(limit)
-                .map(signal_json)
-                .collect();
-            json!({ "ok": true, "matches": matches, "query": query })
+            let mut total = 0usize;
+            let mut matches = Vec::new();
+            for signal in wf.hierarchy().signals() {
+                if !matches_name(&signal.name().to_ascii_lowercase()) {
+                    continue;
+                }
+                if let Some(scope) = &scope {
+                    let path = signal.scope().join(".").to_ascii_lowercase();
+                    if !path.starts_with(scope) {
+                        continue;
+                    }
+                }
+                total += 1;
+                if matches.len() < limit {
+                    matches.push(signal_json(signal));
+                }
+            }
+            json!({
+                "ok": true,
+                "matches": matches,
+                "query": query,
+                "mode": if mode.is_empty() { "contains" } else { mode.as_str() },
+                "total": total,
+                "truncated": total > matches.len(),
+            })
         }
         // Resolve paths without decoding any value: `wave` with max 0 would
         // work too, but it returns one process round-trip per unknown name.
@@ -518,11 +586,29 @@ fn handle(request: &Value) -> Value {
                         .iter()
                         .map(|(time, value)| json!({ "t": time, "v": value_text(value, widths[row]) }))
                         .collect();
-                    json!({ "changes": changes, "capped": window.capped })
+                    let before = window
+                        .before
+                        .as_ref()
+                        .map(|value| value_text(value, widths[row]));
+                    let next_start = window
+                        .capped
+                        .then(|| window.changes.last().map(|(time, _)| time.saturating_add(1)))
+                        .flatten();
+                    json!({
+                        "changes": changes,
+                        "capped": window.capped,
+                        "before": before,
+                        "next_start": next_start,
+                        "width": widths[row],
+                    })
                 })
                 .collect();
             json!({ "ok": true, "waves": waves, "signals": names, "start": start, "end": end })
         }
+        "values" => with_dump(path, |wf| query::values(wf, request)),
+        "search" => with_dump(path, |wf| query::search(wf, request)),
+        "summarize" => with_dump(path, |wf| query::summarize(wf, request)),
+        "extract" => with_dump(path, |wf| query::extract(wf, request)),
         _ => err(format!("unknown command: {command}")),
     }
 }

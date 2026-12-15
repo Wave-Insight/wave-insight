@@ -4,6 +4,65 @@ All notable changes to the Wave Insight DSH plugin are documented here. The
 format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Plugin
 versions are independent of the Wave Insight application version.
 
+## [0.2.13] - 2026-12-15
+
+### Added
+
+- `zoom_to_cursors` zooms the panel to the region between the two time
+  cursors, the one-step way to enlarge a marked region. Both cursors must be set
+  with `set_cursors` first; a reversed pair is swapped, and a missing or empty
+  pair is a `CURSORS_NOT_SET`/`EMPTY_CURSOR_RANGE` error instead of a silent
+  no-op.
+- `find_signals` takes the desktop MCP server's `mode` (`contains`,
+  `prefix`, `exact`) and `scope`, so a name search narrows the same way on
+  both AI surfaces. The query now matches the signal's **local name** (the MCP
+  rule) rather than its full path; a path-like search uses `scope` plus a leaf
+  name. The helper's `find` command answers the real total and the truncation
+  flag rather than a page-local count.
+- `get_changes` now reports the value in effect at the window start (`before`)
+  and, for a capped signal, `nextStart` — the point a follow-up range can
+  continue from. This is the MCP's `get_changes` answer, renamed to the plugin's
+  camelCase shape. A reversed `start`/`end` pair is swapped, matching the MCP
+  server's `get_changes`.
+- The MCP server's data face is available here too: `get_values` (signals at
+  times, in a display format), `search_value` (walk a signal for a value),
+  `summarize_signals` (counts and endpoints in one pass) and
+  `extract_changes` (a bounded CSV plus a metadata sidecar). Each takes an
+  optional `path` to read a file that is not shown and never changes the
+  panel, the same contract as the MCP tools.
+- The read-only design tools (`find_sources`, `list_modules`,
+  `find_declaration`, `get_diagnostics`) now exist on the MCP server as well;
+  the two tool catalogues are kept in step by
+  [`docs/design/ai-mcp.md`](../docs/design/ai-mcp.md).
+
+### Changed
+
+- The model-facing wording now says what each tool does: `set_time_range` (and
+  the new `zoom_to_cursors`) change the visible window — the zoom — while
+  `set_cursors` only marks two times and never zooms. The prompt section, the
+  two tool descriptions, the README and the locale descriptions all state the
+  split, so a request to zoom does not send a model to the marker-only tool.
+- A relative `path` argument resolves against the session working directory
+  instead of the Host process cwd.
+
+### Fixed
+
+- `find_sources` no longer fails its tool call when it finds source files: the
+  path list is rendered as text rather than passed to the change-value renderer.
+- The viewer URL/token no longer appears in tool canonical values or projection
+  state/checkpoints. It is stamped only into the client projection view when that
+  view is read, so a resumed session cannot iframe the previous run's port and a
+  PTC program cannot read the token from a tool result.
+- Cancelling `load_waveform` during the companion-RTL scan now cancels the call
+  instead of updating the session cache and reporting success.
+- The viewer handshake accepts a `LISTENING` line split across stdout chunks.
+- `read_source` and the source tools only accept `.v`, `.sv`, `.vh` and `.svh`
+  files, and `read_source` caps a file at 16 MiB.
+- Loading a new dump keeps the sources the viewer still has open instead of
+  dropping them from the durable view.
+- The locale metadata now describes the shipped platform pairs, FSDB support and
+  the design tools.
+
 ## [0.2.12] - 2026-11-20
 
 ### Changed

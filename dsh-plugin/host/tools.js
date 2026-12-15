@@ -1,4 +1,4 @@
-// The eight model-facing tools.
+// The eighteen model-facing tools.
 //
 // Every tool returns a canonical `{ summary, state }` value: `summary` is the
 // text the model reads, `state` is the whole panel view after the call (null
@@ -20,6 +20,15 @@ const CHANGE_CAP = 64
 const FIND_LIMIT_DEFAULT = 50
 const FIND_LIMIT_MAX = 200
 const FIND_RENDER_MAX = 30
+/** Bounds of the shared data queries (the MCP server's limits). */
+const DATA_SIGNAL_LIMIT = 32
+const DATA_TIME_LIMIT = 256
+const EXTRACT_SIGNAL_LIMIT = 64
+/** Value rows printed in one tool answer (the rest are summarised). */
+const MODEL_VALUES = 64
+const FORMATS = ['hex', 'uint', 'sint', 'oct', 'bin', 'ascii']
+/** The only extensions the source-facing tools and the viewer may read. */
+const SOURCE_EXTENSIONS = new Set(['.v', '.sv', '.vh', '.svh'])
 /** How long a load waits for the viewer backend before answering anyway. */
 const VIEWER_WAIT_MS = 5_000
 /** Hard cap on the modules one design answer lists. */
@@ -96,6 +105,109 @@ function stringList(value, label) {
 }
 
 /**
+ * A non-empty list of Verilog/SystemVerilog source files.
+ * @param {unknown} value
+ * @param {string} label
+ * @returns {string[]}
+ */
+function sourceList(value, label) {
+  const list = stringList(value, label)
+  for (const item of list) {
+    if (!SOURCE_EXTENSIONS.has(path.extname(item).toLowerCase())) {
+      throw waveError('INVALID_ARGS', `"${label}" must contain Verilog/SystemVerilog files (.v, .sv, .vh, .svh)`)
+    }
+  }
+  return list
+}
+
+/**
+ * Resolve a model-supplied path against the session's working directory when it
+ * is relative. An explicit absolute path is kept as given.
+ * @param {string} value
+ * @param {{ agent?: { session?: unknown } }} exec
+ * @param {{ get?: (session: unknown) => string | undefined } | undefined} workingDirectory
+ * @returns {string}
+ */
+function resolveInputPath(value, exec, workingDirectory) {
+  const raw = value.trim()
+  if (path.isAbsolute(raw)) return raw
+  const session = exec?.agent?.session
+  let base
+  if (session && typeof workingDirectory?.get === 'function') {
+    try {
+      base = workingDirectory.get(session)
+    } catch {
+      base = undefined
+    }
+  }
+  return base ? path.resolve(base, raw) : path.resolve(raw)
+}
+
+/**
+ * Validate one display format, or leave it unset for the helper's default.
+ * @param {unknown} value
+ * @returns {string|undefined}
+ */
+function formatArg(value) {
+  if (value === undefined || value === null) return undefined
+  if (typeof value !== 'string') {
+    throw waveError('INVALID_ARGS', `"format" must be one of ${FORMATS.join(', ')}`)
+  }
+  const format = value.trim().toLowerCase()
+  if (!FORMATS.includes(format)) {
+    throw waveError('INVALID_ARGS', `"format" must be one of ${FORMATS.join(', ')}`)
+  }
+  return format
+}
+
+/**
+ * Resolve the dump a data tool reads: an explicit path, else the loaded dump.
+ * @param {{ path?: unknown }} args
+ * @param {ReturnType<typeof emptyView>} view
+ * @param {any} exec
+ * @param {{ get?: (session: unknown) => string | undefined } | undefined} workingDirectory
+ * @returns {{ path: string, name: string }}
+ */
+function dataDump(args, view, exec, workingDirectory) {
+  if (typeof args?.path === 'string' && args.path.trim().length > 0) {
+    const resolved = resolveInputPath(args.path, exec, workingDirectory)
+    return { path: resolved, name: path.basename(resolved) }
+  }
+  const dump = requireDump(view)
+  return { path: dump.path, name: dump.name }
+}
+
+/**
+ * A non-empty signal list within one query's cap.
+ * @param {unknown} value
+ * @param {string} label
+ * @param {number} max
+ * @returns {string[]}
+ */
+function boundedSignals(value, label, max) {
+  const list = stringList(value, label)
+  if (list.length > max) {
+    throw waveError('INVALID_ARGS', `too many signals in one call: ${list.length} (limit ${max})`)
+  }
+  return list
+}
+
+/**
+ * A non-empty list of time steps.
+ * @param {unknown} value
+ * @param {string} label
+ * @returns {number[]}
+ */
+function timeList(value, label) {
+  if (!Array.isArray(value)) throw waveError('INVALID_ARGS', `"${label}" must be an array of time steps`)
+  if (value.length === 0) throw waveError('INVALID_ARGS', `"${label}" must contain at least one time step`)
+  if (value.length > DATA_TIME_LIMIT) {
+    throw waveError('INVALID_ARGS', `too many times in one call: ${value.length} (limit ${DATA_TIME_LIMIT})`)
+  }
+  return value.map((time) => requiredInt(time, label))
+}
+
+/**
  * The companion RTL next to a dump, never throwing.
  *
  * A load must not fail because a scan failed: no helper, a verbose filesystem,
@@ -108,7 +220,12 @@ function stringList(value, label) {
 async function companionSources(bridge, path, signal) {
   try {
     return await bridge.sources(path, { signal })
-  } catch {
+  } catch (error) {
+    // Cancellation must stay a cancellation: swallowing it would let the load
+    // finish in the per-session cache while the failed tool result is dropped
+    // by the projection, leaving the panel and the tools on different dumps.
+    if (signal?.aborted) throw cancellationOf(signal)
+    if (error instanceof Error && error.name === 'AbortError') throw error
     return []
   }
 }
@@ -142,12 +259,14 @@ async function requireSources(call) {
  * @param {ReturnType<typeof emptyView>} view
  * @returns {{ paths?: string[], dump?: string }}
  */
-function sourceRequest(args, view) {
+function sourceRequest(args, view, exec, workingDirectory) {
   if (args?.paths !== undefined && args?.paths !== null) {
-    return { paths: stringList(args.paths, 'paths') }
+    return {
+      paths: sourceList(args.paths, 'paths').map((item) => resolveInputPath(item, exec, workingDirectory)),
+    }
   }
   if (typeof args?.dump === 'string' && args.dump.trim().length > 0) {
-    return { dump: path.resolve(args.dump.trim()) }
+    return { dump: resolveInputPath(args.dump, exec, workingDirectory) }
   }
   const loaded = view?.dump?.path
   // A loaded dump with nothing beside it is still the right default: the helper
@@ -162,7 +281,7 @@ function sourceRequest(args, view) {
 /** @param {ReturnType<typeof emptyView>} view */
 function requireDump(view) {
   if (!view?.dump?.path) {
-    throw waveError('NO_WAVEFORM', 'no waveform is loaded yet; call load_waveform with a .vcd, .fst or .ghw path first')
+    throw waveError('NO_WAVEFORM', 'no waveform is loaded yet; call load_waveform with a .vcd, .fst, .ghw or .fsdb path first')
   }
   return view.dump
 }
@@ -173,17 +292,21 @@ function clampTime(value, range) {
   return Math.min(Math.max(value, range.start), range.end)
 }
 
-/** @param {Array<{signal:string,changes:Array<{time:number,value:string}>,returned:number,capped:boolean,truncated:boolean}>} values */
+/** @param {Array<any>} values */
 function renderValues(values) {
+  // A plain path list (find_sources) is rendered one path per line; the change
+  // values of get_changes carry the object shape.
+  if (values.every((item) => typeof item === 'string')) return values.join('\n')
   return values
     .map((item) => {
       const pairs = item.changes.map((change) => `${change.time}=${change.value}`).join(' ')
+      const head = item.before ? ` from ${item.before}` : ''
       const tail = item.capped
-        ? ` … capped at ${item.returned}`
+        ? ` … capped at ${item.returned}${item.nextStart != null ? `, continue at ${item.nextStart}` : ''}`
         : item.truncated
           ? ` … showing ${item.changes.length} of ${item.returned}`
           : ''
-      return `${item.signal}: ${pairs || '(no changes in range)'}${tail}`
+      return `${item.signal}:${head} ${pairs || '(no changes in range)'}${tail}`
     })
     .join('\n')
 }
@@ -201,7 +324,9 @@ function defineTool({ name, description, parameters, run }) {
       schema: OUTPUT_SCHEMA,
       render: (_args, value) => {
         const blocks = [{ type: 'text', text: String(value?.summary ?? '') }]
-        if (Array.isArray(value?.values) && value.values.length > 0) {
+        if (typeof value?.text === 'string' && value.text.length > 0) {
+          blocks.push({ type: 'text', text: value.text })
+        } else if (Array.isArray(value?.values) && value.values.length > 0) {
           blocks.push({ type: 'text', text: renderValues(value.values) })
         }
         return blocks
@@ -236,14 +361,15 @@ function defineTool({ name, description, parameters, run }) {
  *   bridge: import('./bridge.js').Bridge,
  *   sessions: import('./sessions.js').SessionViews,
  *   daemon: import('./daemon.js').WebBackend,
+ *   workingDirectory?: { get?: (session: unknown) => string | undefined },
  * }} deps
  */
-export function createTools({ bridge, sessions, daemon }) {
+export function createTools({ bridge, sessions, daemon, workingDirectory }) {
   return [
     defineTool({
       name: 'load_waveform',
       description:
-        'Open a VCD, FST, GHW or FSDB dump with the native memory-mapped reader and show it in the Wave Insight side panel. Call this before any other waveform tool. Replaces any previously loaded dump and resets the shown rows and cursors. The companion RTL next to the dump (the SpinalHDL rtl/ layout) is opened in the source pane at the same time.',
+        'Open a VCD, FST, GHW or FSDB dump with the native memory-mapped reader and show it in the Wave Insight side panel. Call this before any other waveform tool. Replaces any previously loaded dump and resets the shown rows and cursors. The companion RTL next to the dump (the SpinalHDL rtl/ layout) is opened in the source pane at the same time. A relative path resolves against the session working directory.',
       parameters: {
         type: 'object',
         additionalProperties: false,
@@ -256,7 +382,7 @@ export function createTools({ bridge, sessions, daemon }) {
         required: ['path'],
       },
       run: async (args, exec) => {
-        const target = requiredString(args.path, 'path')
+        const target = resolveInputPath(requiredString(args.path, 'path'), exec, workingDirectory)
         const info = await bridge.open(target, { limit: ROWS_ON_LOAD, signal: exec.signal })
         // A loaded dump is the only signal that opens the panel, so give the
         // viewer a short chance to report its port before answering.
@@ -276,7 +402,15 @@ export function createTools({ bridge, sessions, daemon }) {
         // empty source pane while the design tools answer about a design the
         // user cannot see. Best effort: a scan that finds nothing, or fails,
         // must never fail the load.
-        const sources = await companionSources(bridge, dump.path, exec.signal)
+        // The viewer's design database keeps the sources of earlier dumps: the
+        // desktop build never clears them when a new dump is adopted, so the
+        // durable list has to be a union rather than a reset. Otherwise a later
+        // replay would forget files the viewer still shows.
+        const previous = sessions.get(exec)
+        const scanned = await companionSources(bridge, dump.path, exec.signal)
+        const openSources = previous.sources ?? []
+        const opened = scanned.filter((source) => !openSources.includes(source))
+        const sources = [...openSources, ...opened]
         const state = sessions.update(exec, {
           dump,
           rows,
@@ -288,7 +422,7 @@ export function createTools({ bridge, sessions, daemon }) {
         const count = `${info.signalCount} signal${info.signalCount === 1 ? '' : 's'}`
         const span = range ? `, range ${range.start}..${range.end}` : ', no time range reported'
         const cap = info.signalCount > rows.length ? `, showing the first ${rows.length}` : ''
-        const rtl = sources.length > 0 ? ` ${sources.length} companion RTL source${sources.length === 1 ? '' : 's'} opened in the panel.` : ''
+        const rtl = opened.length > 0 ? ` ${opened.length} companion RTL source${opened.length === 1 ? '' : 's'} opened in the panel.` : ''
         return {
           summary: `${state.dump.name}: ${count}${cap}${span}. ${rows.length} row${rows.length === 1 ? '' : 's'} shown in the Wave Insight panel.${rtl}`,
           state,
@@ -298,12 +432,14 @@ export function createTools({ bridge, sessions, daemon }) {
 
     defineTool({
       name: 'find_signals',
-      description: 'Search hierarchical signal paths in the loaded dump. Returns full paths usable by add_signals and get_changes.',
+      description: 'Search the loaded dump by signal name (case-insensitive) and return full hierarchical paths usable by add_signals and get_changes. `mode` is contains (the default), prefix or exact; `scope` restricts the search to one subtree, e.g. top.u_cpu.',
       parameters: {
         type: 'object',
         additionalProperties: false,
         properties: {
-          query: { type: 'string', description: 'Case-insensitive substring of the signal path.' },
+          query: { type: 'string', description: 'Part of the signal name, e.g. pc.' },
+          mode: { type: 'string', enum: ['contains', 'prefix', 'exact'] },
+          scope: { type: 'string', description: "Only signals under this scope path, e.g. 'top.u_cpu'." },
           limit: { type: 'number', description: `Maximum matches to return (default ${FIND_LIMIT_DEFAULT}, max ${FIND_LIMIT_MAX}).` },
         },
         required: ['query'],
@@ -312,16 +448,21 @@ export function createTools({ bridge, sessions, daemon }) {
         const dump = requireDump(sessions.get(exec))
         const query = requiredString(args.query, 'query')
         const limit = boundedInt(args.limit, 'limit', { fallback: FIND_LIMIT_DEFAULT, min: 1, max: FIND_LIMIT_MAX })
-        const matches = await bridge.find(dump.path, query, { limit, signal: exec.signal })
-        const shown = matches.slice(0, FIND_RENDER_MAX)
-        if (matches.length === 0) return { summary: `no signal path matches "${query}"`, state: null }
+        const mode = typeof args.mode === 'string' && args.mode.length > 0 ? args.mode : 'contains'
+        if (!['contains', 'prefix', 'exact'].includes(mode)) {
+          throw waveError('INVALID_ARGS', '"mode" must be contains, prefix or exact')
+        }
+        const scope = typeof args.scope === 'string' && args.scope.trim().length > 0 ? args.scope.trim() : undefined
+        const found = await bridge.find(dump.path, query, { limit, mode, scope, signal: exec.signal })
+        if (found.total === 0) return { summary: `no signal name matches "${query}"`, state: null }
+        const shown = found.matches.slice(0, FIND_RENDER_MAX)
         const list = shown
           .map((match) => (match.width === null ? match.path : `${match.path} (${match.width} bit)`))
           .join(', ')
-        const more = matches.length > shown.length ? ` … ${matches.length - shown.length} more` : ''
-        const capped = matches.length >= limit ? ' (limit reached)' : ''
+        const more = found.total > shown.length ? ` … ${found.total - shown.length} more` : ''
+        const capped = found.truncated ? ' (limit reached)' : ''
         return {
-          summary: `${matches.length} signal${matches.length === 1 ? '' : 's'} match "${query}"${capped}: ${list}${more}`,
+          summary: `${found.total} signal${found.total === 1 ? '' : 's'} match "${query}"${capped}: ${list}${more}`,
           state: null,
         }
       },
@@ -396,7 +537,7 @@ export function createTools({ bridge, sessions, daemon }) {
 
     defineTool({
       name: 'set_time_range',
-      description: 'Set the visible time window of the side panel. Values are integers in dump time steps, swapped when reversed, and clamped to the dump range.',
+      description: 'Zoom the side panel to a time window: the viewer redraws so [start, end] fills the waveform. Values are integers in dump time steps, swapped when reversed, and clamped to the dump range. This and zoom_to_cursors are the only tools that change the visible time window; set_cursors never zooms.',
       parameters: {
         type: 'object',
         additionalProperties: false,
@@ -429,7 +570,7 @@ export function createTools({ bridge, sessions, daemon }) {
 
     defineTool({
       name: 'set_cursors',
-      description: 'Place or clear the two time cursors in the side panel. Values are integer time steps and are clamped to the dump range.',
+      description: 'Place or clear the two time cursors in the side panel. Cursors are markers, not a zoom: each row shows its value at each cursor and the delta between them, but the visible window does not change. To zoom, call set_time_range, or zoom_to_cursors to fill the panel with the region between the cursors. Values are integer time steps and are clamped to the dump range.',
       parameters: {
         type: 'object',
         additionalProperties: false,
@@ -457,8 +598,36 @@ export function createTools({ bridge, sessions, daemon }) {
     }),
 
     defineTool({
+      name: 'zoom_to_cursors',
+      description: 'Zoom the side panel to the region between the two time cursors: the same visible-window change set_time_range makes, with the two cursor times as the bounds. Both cursors must already be set with set_cursors; a reversed pair is swapped. Cursors themselves never zoom.',
+      parameters: { type: 'object', additionalProperties: false, properties: {} },
+      run: async (_args, exec) => {
+        const view = sessions.get(exec)
+        const dump = requireDump(view)
+        const { one, two } = view.cursors
+        if (one === null || two === null) {
+          throw waveError('CURSORS_NOT_SET', 'both cursors must be set before zooming; call set_cursors with one and two first')
+        }
+        if (one === two) {
+          throw waveError('EMPTY_CURSOR_RANGE', `both cursors are at ${one}; set two different times to define a region`)
+        }
+        const low = clampTime(Math.min(one, two), dump.timeRange)
+        const high = clampTime(Math.max(one, two), dump.timeRange)
+        if (low === high) {
+          throw waveError('EMPTY_CURSOR_RANGE', `the cursor region is empty in this dump: both bounds clamp to ${low}`)
+        }
+        const state = sessions.update(exec, {
+          ...view,
+          visible: { start: low, end: high },
+          status: `zoomed to ${low}..${high} (cursors)`,
+        })
+        return { summary: `zoomed to ${low}..${high} between the cursors`, state }
+      },
+    }),
+
+    defineTool({
       name: 'get_changes',
-      description: `Read value changes for signals in a time window. Returns up to ${MODEL_CHANGES} time/value pairs per signal to the model and adds the signals to the side panel.`,
+      description: `Read value changes for signals in a time window. A reversed start/end pair is swapped. Returns up to ${MODEL_CHANGES} time/value pairs per signal to the model and adds the signals to the side panel. \"before\" is the value in effect at the window start; when a signal is capped, \"nextStart\" is where a follow-up range can continue.`,
       parameters: {
         type: 'object',
         additionalProperties: false,
@@ -484,8 +653,10 @@ export function createTools({ bridge, sessions, daemon }) {
           const wave = waves[index]
           return {
             signal: name,
-            returned: wave.changes.length,
+            before: wave.before,
             capped: wave.capped,
+            nextStart: wave.nextStart,
+            returned: wave.changes.length,
             truncated: wave.changes.length > MODEL_CHANGES,
             changes: wave.changes.slice(0, MODEL_CHANGES),
           }
@@ -497,23 +668,180 @@ export function createTools({ bridge, sessions, daemon }) {
         }
         const state = sessions.update(exec, { ...view, rows, status: `read ${start}..${end}` })
         const preview = values
-          .map((item) => `${item.signal} ${item.returned}${item.capped ? '+' : ''} change(s)`)
+          .map((item) => {
+            const head = item.before ? ` from ${item.before}` : ''
+            const next = item.nextStart != null ? `, continue at ${item.nextStart}` : ''
+            return `${item.signal} ${item.returned}${item.capped ? '+' : ''} change(s)${head}${next}`
+          })
           .join(', ')
         return { summary: `read ${start}..${end}: ${preview}`, state, values }
       },
     }),
 
     defineTool({
+      name: 'get_values',
+      description: 'Read the value of up to 32 signals at up to 256 times in one batch. Times are dump ticks; format is hex (default), uint, sint, oct, bin or ascii. Each answer reports the change time the value comes from and found: false when the signal had not changed yet. path defaults to the loaded dump; pass a waveform path to read another file. This is a read-only query and does not change the panel.',
+      parameters: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          signals: { type: 'array', items: { type: 'string' }, description: 'Full signal paths from find_signals.' },
+          times: { type: 'array', items: { type: 'number' }, description: 'Time steps (dump ticks) to read, up to 256.' },
+          format: { type: 'string', enum: FORMATS },
+          path: { type: 'string', description: 'Waveform file to read; defaults to the loaded dump. A relative path resolves against the session working directory.' },
+        },
+        required: ['signals', 'times'],
+      },
+      run: async (args, exec) => {
+        const view = sessions.get(exec)
+        const target = dataDump(args, view, exec, workingDirectory)
+        const signals = boundedSignals(args.signals, 'signals', DATA_SIGNAL_LIMIT)
+        const times = timeList(args.times, 'times')
+        const format = formatArg(args.format)
+        const result = await bridge.values(target.path, signals, times, { show: format, signal: exec.signal })
+        const shown = result.values.slice(0, MODEL_VALUES)
+        const lines = shown.map((entry) => {
+          if (!entry.found) return `${entry.signal} @${entry.requestedTime}: not found`
+          const since = entry.valueTime === entry.requestedTime ? '' : ` (from ${entry.valueTime})`
+          return `${entry.signal} @${entry.requestedTime} = ${entry.value}${since}`
+        })
+        const more = result.values.length > shown.length ? `\n… ${result.values.length - shown.length} more value(s)` : ''
+        const found = result.values.filter((entry) => entry.found).length
+        return {
+          summary: `${target.name}: ${found}/${result.values.length} value(s) found${format ? ` (${format})` : ''}`,
+          text: `${lines.join('\n')}${more}`,
+          state: null,
+        }
+      },
+    }),
+
+    defineTool({
+      name: 'search_value',
+      description: 'Walk one signal for a rendered value (plain text, or a 0x/0b/0o radix form). from is where the search starts (default 0); backwards searches the last matching change before it. The worst case is a full trace scan, so narrow it with a large from when possible. path defaults to the loaded dump.',
+      parameters: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          signal: { type: 'string', description: 'Full signal path from find_signals.' },
+          query: { type: 'string', description: "Value text, e.g. '1', '0xa', '0b1010'." },
+          from: { type: 'number', description: 'Time step to start from (default 0).' },
+          backwards: { type: 'boolean', description: 'Search the last match before from instead of the first after it.' },
+          format: { type: 'string', enum: FORMATS },
+          path: { type: 'string', description: 'Waveform file to read; defaults to the loaded dump. A relative path resolves against the session working directory.' },
+        },
+        required: ['signal', 'query'],
+      },
+      run: async (args, exec) => {
+        const view = sessions.get(exec)
+        const target = dataDump(args, view, exec, workingDirectory)
+        const signal = requiredString(args.signal, 'signal')
+        const query = requiredString(args.query, 'query')
+        const from = args.from === undefined ? 0 : requiredInt(args.from, 'from')
+        const result = await bridge.search(target.path, signal, query, {
+          from,
+          backwards: args.backwards === true,
+          show: formatArg(args.format),
+          signal: exec.signal,
+        })
+        const summary = result.found
+          ? `${target.name}: ${result.signal} = ${result.value} at ${result.time}${result.backwards ? ' (last before)' : ''}`
+          : `${target.name}: no value "${query}" ${result.backwards ? `before ${from}` : `from ${from}`} in ${signal}`
+        return { summary, state: null }
+      },
+    }),
+
+    defineTool({
+      name: 'summarize_signals',
+      description: 'One streaming pass over up to 32 signals: how many changes fall in the range, the first and last change times, and the values at the range start and end. Use it to decide whether reading or extracting the range is worth it. path defaults to the loaded dump.',
+      parameters: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          signals: { type: 'array', items: { type: 'string' }, description: 'Full signal paths from find_signals.' },
+          start: { type: 'number', description: 'First time step; defaults to the dump start.' },
+          end: { type: 'number', description: 'Last time step; defaults to the dump end.' },
+          format: { type: 'string', enum: FORMATS },
+          path: { type: 'string', description: 'Waveform file to read; defaults to the loaded dump. A relative path resolves against the session working directory.' },
+        },
+        required: ['signals'],
+      },
+      run: async (args, exec) => {
+        const view = sessions.get(exec)
+        const target = dataDump(args, view, exec, workingDirectory)
+        const signals = boundedSignals(args.signals, 'signals', DATA_SIGNAL_LIMIT)
+        const result = await bridge.summarize(target.path, signals, {
+          start: args.start === undefined ? undefined : requiredInt(args.start, 'start'),
+          end: args.end === undefined ? undefined : requiredInt(args.end, 'end'),
+          show: formatArg(args.format),
+          signal: exec.signal,
+        })
+        const lines = result.signals.map((entry) => {
+          const first = entry.firstValue == null ? '-' : entry.firstValue
+          const last = entry.lastValue == null ? '-' : entry.lastValue
+          return `${entry.signal}: ${entry.changes} change(s), ${first}@${entry.firstTime ?? '-'} .. ${last}@${entry.lastTime ?? '-'}`
+        })
+        const total = result.signals.reduce((sum, entry) => sum + entry.changes, 0)
+        return {
+          summary: `${target.name}: ${result.signals.length} signal(s) over ${result.start}..${result.end}, ${total} change(s)`,
+          text: lines.join('\n'),
+          state: null,
+        }
+      },
+    }),
+
+    defineTool({
+      name: 'extract_changes',
+      description: 'Stream a time range of up to 64 signals into a CSV file (long format: time,signal,value) and return its path, row/byte counts, a per-signal breakdown and a short preview. Row and byte budgets stop the extraction instead of materialising a history. path defaults to the loaded dump.',
+      parameters: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          signals: { type: 'array', items: { type: 'string' }, description: 'Full signal paths from find_signals.' },
+          start: { type: 'number', description: 'First time step; defaults to the dump start.' },
+          end: { type: 'number', description: 'Last time step; defaults to the dump end.' },
+          format: { type: 'string', enum: FORMATS },
+          max_rows: { type: 'number', description: 'Stop after this many rows (default and cap in the helper).' },
+          max_bytes: { type: 'number', description: 'Stop after this many bytes (default and cap in the helper).' },
+          path: { type: 'string', description: 'Waveform file to read; defaults to the loaded dump. A relative path resolves against the session working directory.' },
+        },
+        required: ['signals'],
+      },
+      run: async (args, exec) => {
+        const view = sessions.get(exec)
+        const target = dataDump(args, view, exec, workingDirectory)
+        const signals = boundedSignals(args.signals, 'signals', EXTRACT_SIGNAL_LIMIT)
+        const result = await bridge.extract(target.path, signals, {
+          start: args.start === undefined ? undefined : requiredInt(args.start, 'start'),
+          end: args.end === undefined ? undefined : requiredInt(args.end, 'end'),
+          show: formatArg(args.format),
+          maxRows: args.max_rows === undefined ? undefined : requiredInt(args.max_rows, 'max_rows'),
+          maxBytes: args.max_bytes === undefined ? undefined : requiredInt(args.max_bytes, 'max_bytes'),
+          signal: exec.signal,
+        })
+        const breakdown = result.signals.map((entry) => `${entry.signal} ${entry.rows} row(s)`).join(', ')
+        const preview = result.preview.length > 0 ? `\nfirst rows:\n${result.preview.join('\n')}` : ''
+        return {
+          summary: `${target.name}: wrote ${result.rows} row(s) (${result.bytes} bytes) to ${result.outputPath}${result.truncated ? ' (truncated by a budget)' : ''}`,
+          text: `range ${result.start}..${result.end}, format ${result.format}\n${breakdown}${preview}`,
+          state: null,
+        }
+      },
+    }),
+
+    defineTool({
       name: 'list_waveform',
-      description: 'Report the waveform shown in the side panel: dump, rows, visible range, cursors and whether the embedded viewer is available.',
+      description: 'Report the waveform shown in the side panel: dump, rows, visible range (the current zoom), the dump\'s full range, cursors and whether the embedded viewer is available.',
       parameters: { type: 'object', additionalProperties: false, properties: {} },
       run: async (_args, exec) => {
         const view = sessions.get(exec)
         if (!view.dump) return { summary: emptyView().status, state: view }
         const range = view.visible ? `${view.visible.start}..${view.visible.end}` : 'not set'
-        const viewer = view.ui?.url ? 'viewer ready' : `viewer unavailable${view.ui?.error ? `: ${view.ui.error}` : ''}`
+        const full = view.dump.timeRange
+          ? ` (dump ${view.dump.timeRange.start}..${view.dump.timeRange.end})`
+          : ''
+        const viewer = daemon.clientUrl ? 'viewer ready' : `viewer unavailable${daemon.error ? `: ${daemon.error}` : ''}`
         return {
-          summary: `${view.dump.name} (${view.dump.format}), ${view.rows.length} row(s), range ${range}, cursors ${view.cursors.one ?? '-'}/${view.cursors.two ?? '-'}, ${viewer}`,
+          summary: `${view.dump.name} (${view.dump.format}), ${view.rows.length} row(s), range ${range}${full}, cursors ${view.cursors.one ?? '-'}/${view.cursors.two ?? '-'}, ${viewer}`,
           state: view,
         }
       },
@@ -529,14 +857,16 @@ export function createTools({ bridge, sessions, daemon }) {
         properties: {
           path: {
             type: 'string',
-            description: 'Waveform file to look next to. Defaults to the dump the panel is showing.',
+            description:
+              'Waveform file to look next to. Defaults to the dump the panel is showing. A relative path resolves against the session working directory.',
           },
         },
       },
       run: async (args, exec) => {
         let target
         if (typeof args.path === 'string' && args.path.trim().length > 0) {
-          target = { name: path.basename(args.path.trim()), path: path.resolve(args.path.trim()) }
+          const resolved = resolveInputPath(args.path, exec, workingDirectory)
+          target = { name: path.basename(resolved), path: resolved }
         } else {
           target = requireDump(sessions.get(exec))
         }
@@ -552,6 +882,7 @@ export function createTools({ bridge, sessions, daemon }) {
         return {
           summary: `${paths.length} source${paths.length === 1 ? '' : 's'} next to ${target.name}: ${shown.join(', ')}${more}`.replace(/\s+/g, ' '),
           state: null,
+          text: shown.join('\n'),
           values: paths,
         }
       },
@@ -568,7 +899,7 @@ export function createTools({ bridge, sessions, daemon }) {
           paths: {
             type: 'array',
             items: { type: 'string' },
-            description: 'Absolute .v/.sv paths to parse. Omit to use `dump`.',
+            description: 'Absolute or session-relative .v/.sv/.vh/.svh paths to parse. Omit to use `dump`.',
           },
           dump: {
             type: 'string',
@@ -578,7 +909,7 @@ export function createTools({ bridge, sessions, daemon }) {
         },
       },
       run: async (args, exec) => {
-        const request = sourceRequest(args, sessions.get(exec))
+        const request = sourceRequest(args, sessions.get(exec), exec, workingDirectory)
         const limit = boundedInt(args.limit, 'limit', { fallback: DESIGN_MODULE_LIMIT, min: 1, max: DESIGN_MODULE_LIMIT })
         const found = await requireSources(() => bridge.modules({ ...request, limit }, { signal: exec.signal }))
         if (found.modules.length === 0) {
@@ -611,14 +942,14 @@ export function createTools({ bridge, sessions, daemon }) {
         properties: {
           signal: { type: 'string', description: 'Hierarchical signal path, e.g. top.u_cpu.pc.' },
           top: { type: 'string', description: 'Module to elaborate as the design root. Omit when the sources define exactly one module.' },
-          paths: { type: 'array', items: { type: 'string' }, description: 'Absolute .v/.sv paths to parse. Omit to use `dump`.' },
+          paths: { type: 'array', items: { type: 'string' }, description: 'Absolute or session-relative .v/.sv/.vh/.svh paths to parse. Omit to use `dump`.' },
           dump: { type: 'string', description: 'Waveform path whose companion RTL should be parsed. Defaults to the loaded dump.' },
         },
         required: ['signal'],
       },
       run: async (args, exec) => {
         const signal = requiredString(args.signal, 'signal')
-        const request = sourceRequest(args, sessions.get(exec))
+        const request = sourceRequest(args, sessions.get(exec), exec, workingDirectory)
         const top = typeof args.top === 'string' && args.top.trim().length > 0 ? args.top.trim() : undefined
         const found = await requireSources(() => bridge.declare({ ...request, ...(top ? { top } : {}), signal }, { signal: exec.signal }))
         if (!found.declared) {
@@ -644,13 +975,13 @@ export function createTools({ bridge, sessions, daemon }) {
         type: 'object',
         additionalProperties: false,
         properties: {
-          paths: { type: 'array', items: { type: 'string' }, description: 'Absolute .v/.sv paths to parse. Omit to use `dump`.' },
+          paths: { type: 'array', items: { type: 'string' }, description: 'Absolute or session-relative .v/.sv/.vh/.svh paths to parse. Omit to use `dump`.' },
           dump: { type: 'string', description: 'Waveform path whose companion RTL should be parsed. Defaults to the loaded dump.' },
           top: { type: 'string', description: 'Module to elaborate, whose unresolved names are reported too.' },
         },
       },
       run: async (args, exec) => {
-        const request = sourceRequest(args, sessions.get(exec))
+        const request = sourceRequest(args, sessions.get(exec), exec, workingDirectory)
         const top = typeof args.top === 'string' && args.top.trim().length > 0 ? args.top.trim() : undefined
         const found = await requireSources(() => bridge.diagnostics({ ...request, ...(top ? { top } : {}) }, { signal: exec.signal }))
         if (found.count === 0) {
@@ -676,7 +1007,8 @@ export function createTools({ bridge, sessions, daemon }) {
           paths: {
             type: 'array',
             items: { type: 'string' },
-            description: 'Absolute .v/.sv paths to open. Omit to use the companion RTL next to the loaded dump.',
+            description:
+              'Absolute or session-relative .v/.sv/.vh/.svh paths to open. Omit to use the companion RTL next to the loaded dump.',
           },
         },
       },
@@ -685,7 +1017,7 @@ export function createTools({ bridge, sessions, daemon }) {
         /** @type {string[]} */
         let wanted
         if (args.paths !== undefined && args.paths !== null) {
-          wanted = stringList(args.paths, 'paths')
+          wanted = sourceList(args.paths, 'paths').map((item) => resolveInputPath(item, exec, workingDirectory))
         } else {
           const dump = requireDump(view)
           wanted = await bridge.sources(dump.path, { signal: exec.signal })

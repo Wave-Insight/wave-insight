@@ -16,6 +16,24 @@ const READY_TIMEOUT_MS = 10_000
 const SHUTDOWN_GRACE_MS = 2_000
 const LOG_TAIL = 4 * 1024
 
+/**
+ * Append a stdout chunk to the retained tail and scan the whole accumulated
+ * text for the backend's handshake. The `LISTENING` line can arrive split over
+ * several pipe chunks, so matching only the chunk would miss it.
+ * @param {string} tail
+ * @param {string} chunk
+ * @returns {{ tail: string, port: number | null, token: string | null }}
+ */
+export function scanListening(tail, chunk) {
+  const next = `${tail}${chunk}`.slice(-LOG_TAIL)
+  const match = /LISTENING\s+(\d+)(?:\s+(\S+))?/.exec(next)
+  return {
+    tail: next,
+    port: match ? Number(match[1]) : null,
+    token: match ? (match[2] ?? null) : null,
+  }
+}
+
 export class WebBackend {
   /** @type {import('node:child_process').ChildProcess | null} */
   #child = null
@@ -151,8 +169,9 @@ export class WebBackend {
     // Keep draining both pipes for the child's whole life: an unread pipe fills
     // and blocks the backend inside a request handler.
     child.stdout?.on('data', (chunk) => {
-      this.#stdoutTail = `${this.#stdoutTail}${chunk}`.slice(-LOG_TAIL)
-      announce(chunk)
+      const scanned = scanListening(this.#stdoutTail, chunk)
+      this.#stdoutTail = scanned.tail
+      if (scanned.port !== null) announce(scanned.port, scanned.token)
     })
     child.stderr?.on('data', (chunk) => {
       this.#stderrTail = `${this.#stderrTail}${chunk}`.slice(-LOG_TAIL)
@@ -174,14 +193,12 @@ export class WebBackend {
       onFail(waveError('UI_START_TIMEOUT', `the wave-insight viewer did not report a port within ${READY_TIMEOUT_MS / 1000}s`))
     }, READY_TIMEOUT_MS)
 
-    /** @param {string} chunk */
-    function announce(chunk) {
+    /** @param {number} port @param {string | null} token */
+    function announce(port, token) {
       if (settled) return
-      const match = /LISTENING\s+(\d+)(?:\s+(\S+))?/.exec(chunk)
-      if (!match) return
       settled = true
       clearTimeout(timer)
-      onReady(Number(match[1]), match[2] ?? null)
+      onReady(port, token)
     }
 
     child.on('error', (error) => {

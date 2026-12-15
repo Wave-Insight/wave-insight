@@ -6,7 +6,8 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import http from 'node:http'
-import { existsSync } from 'node:fs'
+import fs, { existsSync } from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import test, { after } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -194,6 +195,23 @@ test('read_source hands the panel the companion RTL it was pointed at', async ()
   const missing = await invoke('read_source', { path: path.join(root, 'qa', 'fixtures', 'nope.sv') })
   assert.equal(missing.json?.ok, false)
   assert.match(String(missing.json?.error), /nope\.sv/)
+
+  // The source pane only opens Verilog/SystemVerilog files, and a path to an
+  // enormous file must not turn into an unbounded read.
+  const notSource = await invoke('read_source', { path: path.join(root, 'readme.md') })
+  assert.equal(notSource.json?.ok, false)
+  assert.match(String(notSource.json?.error), /Verilog\/SystemVerilog/)
+
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wave-source-'))
+  try {
+    const oversized = path.join(tempDir, 'oversized.sv')
+    fs.writeFileSync(oversized, Buffer.alloc(16 * 1024 * 1024 + 1, 0x20))
+    const tooBig = await invoke('read_source', { path: oversized })
+    assert.equal(tooBig.json?.ok, false)
+    assert.match(String(tooBig.json?.error), /too large/)
+  } finally {
+    fs.rmSync(tempDir, { recursive: true, force: true })
+  }
 })
 test('the built viewer is served with usable headers', async () => {
   const index = await request({ method: 'GET', path: '/' })

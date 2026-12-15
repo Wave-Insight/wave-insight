@@ -38,6 +38,7 @@
 
 pub mod bridge;
 pub mod data;
+pub mod design;
 pub mod extract;
 pub mod server;
 pub mod tools;
@@ -55,6 +56,11 @@ pub const TOOL_NAMES: &[&str] = &[
     "remove_signals",
     "set_time_range",
     "set_cursors",
+    "zoom_to_cursors",
+    "find_sources",
+    "list_modules",
+    "find_declaration",
+    "get_diagnostics",
 ];
 
 /// The first port the server tries.

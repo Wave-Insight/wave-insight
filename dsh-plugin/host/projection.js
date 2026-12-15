@@ -1,11 +1,12 @@
 // The `waveInsight` session projection.
 //
 // Tools attach the whole view to their result meta; this fold turns the last
-// non-failed one into the value the Client panel reads. State is a pure
-// function of the session log, with one deliberate exception: the viewer URL
-// belongs to the Host process, not to the session, so it is stripped from every
-// folded value and re-stamped from the live backend. A resumed session
-// therefore never iframes a port from a previous DSH run.
+// non-failed one into the state the Client panel reads. State is a pure
+// function of the session log and never carries Host-local values. The viewer
+// URL belongs to the running Host process, so it is injected only into the
+// client view (`wire.view`) at read time: it is not written by tool results,
+// not stored in projection checkpoints, and a resumed session therefore never
+// iframes a port from a previous DSH run.
 import { checkRange, createSchema, isInteger, isRecord, isStringOrNull } from './schema.js'
 
 export const PROJECTION_KEY = 'waveInsight'
@@ -20,7 +21,7 @@ export const META_VERSION = 1
 export const META_KEY = PROJECTION_KEY
 
 /** Bump when the state fields or fold semantics change (checkpoint invalidation). */
-export const STATE_VERSION = 5
+export const STATE_VERSION = 6
 
 /** @param {unknown} value @returns {string | null} */
 function checkDump(value) {
@@ -73,7 +74,7 @@ export function emptyView() {
     // session has to replay the same files, or the panel's source pane is empty
     // while the design tools still answer about them.
     sources: [],
-    status: 'No waveform is loaded. Call load_waveform with a .vcd, .fst or .ghw path.',
+    status: 'No waveform is loaded. Call load_waveform with a .vcd, .fst, .ghw or .fsdb path.',
     ui: { url: null, error: null },
   }
 }
@@ -154,13 +155,39 @@ export function projectionReader(registration, registry) {
  * @param {{ live: () => { url: string | null, error: string | null } }} options
  */
 export function createProjection({ live }) {
-  const stampUi = (view) => ({ ...view, ui: live() })
+  // The client view is cached by state and live-viewer identity so repeated
+  // snapshots of an unchanged session return the same reference, as the
+  // projection registry expects.
+  let cachedState = null
+  let cachedUrl = null
+  let cachedError = null
+  let cachedView = null
+
+  /** @param {ReturnType<typeof emptyView>} state */
+  function clientView(state) {
+    const viewer = live()
+    if (
+      cachedView &&
+      state === cachedState &&
+      viewer.url === cachedUrl &&
+      viewer.error === cachedError
+    ) {
+      return cachedView
+    }
+    cachedState = state
+    cachedUrl = viewer.url
+    cachedError = viewer.error
+    cachedView = { ...state, ui: { url: viewer.url, error: viewer.error } }
+    return cachedView
+  }
 
   return {
     key: PROJECTION_KEY,
     stateSchema: viewSchema,
     stateVersion: STATE_VERSION,
-    init: () => stampUi(emptyView()),
+    // State is durable and log-derived: never stamp the Host-local viewer URL
+    // into it. The client view adds the current URL when it is read.
+    init: () => emptyView(),
     /**
      * @param {ReturnType<typeof emptyView>} state
      * @param {{ type: string, seq?: number, data?: any }} event
@@ -185,14 +212,14 @@ export function createProjection({ live }) {
       if (failed) return state
       const payload = meta?.[META_KEY]
       if (!payload || payload.version !== META_VERSION || !payload.state) return state
-      // Host-local values never come from the log: spread the durable payload
-      // first and stamp the live viewer last.
-      const next = { ...emptyView(), ...payload.state, ui: live() }
+      // The log payload is durable; any viewer fields an older payload might
+      // carry are stripped here so the state stays checkpointable and clean.
+      const next = { ...emptyView(), ...payload.state, ui: { url: null, error: null } }
       return sameView(next, state) ? state : next
     },
     wire: {
       viewSchema,
-      view: (state) => state,
+      view: clientView,
       // A per-session waveform view is not a list-row summary.
       summary: false,
     },

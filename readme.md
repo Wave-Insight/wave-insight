@@ -585,8 +585,9 @@ claude mcp add --transport http wave-insight http://127.0.0.1:7437/mcp \
 ```
 
 Then ask for things like "list the open waveforms", "add `top.pc` and
-`top.state`", "show t=1000 to 2000", "what is `top.pc` at t=1500", "summarize
-`top.pc` over the whole trace" or "extract `top.pc` from 1000 to 2000 as CSV".
+`top.state`", "show t=1000 to 2000", "where is `top.pc` declared and who drives
+it", "what is `top.pc` at t=1500", "summarize `top.pc` over the whole trace" or
+"extract `top.pc` from 1000 to 2000 as CSV".
 
 - **Data tools** (`list_dumps`, `find_signals`, `get_values`, `get_changes`,
   `search_value`, `summarize_signals`, `extract_changes`) open the dump
@@ -597,9 +598,15 @@ Then ask for things like "list the open waveforms", "add `top.pc` and
   system temp directory (long format `time,signal,value`, with a sidecar
   `.meta.json`, row/byte budgets and a preview) - that is the tool for a whole
   trace, because it never materialises the history.
+- **Design tools** (`find_sources`, `list_modules`, `find_declaration`,
+  `get_diagnostics`) read the RTL next to a dump, or explicit `paths`, through
+  the same library the source pane uses; they answer "where is this signal
+  declared/driven/read" and "what did not parse", and leave the wave untouched.
 - **Control tools** (`add_signals`, `remove_signals`, `set_time_range`,
-  `set_cursors`) drive the same store the UI does, so the waveform, the ruler
-  and the cursors stay consistent. They act on the displayed dump only; the
+  `set_cursors`, `zoom_to_cursors`) drive the same store the UI does, so the
+  waveform, the ruler and the cursors stay consistent. `set_time_range` and
+  `zoom_to_cursors` change the visible window (the zoom); `set_cursors` only
+  marks two times. They act on the displayed dump only; the
   view is clamped to that dump's time range and the answer says what was
   applied. Extracting data and adding rows are logged on the status line with an
   `AI:` prefix.
@@ -623,10 +630,19 @@ webview and the verification gaps are in
 There is a third front end besides the browser and desktop builds: a local DSH
 bundle in [`dsh-plugin/`](dsh-plugin/). Once installed in a DeepSeek Harness
 profile, the AI gets `load_waveform`, `find_signals`, `add_signals`,
-`remove_signals`, `set_time_range`, `set_cursors`, `get_changes` and
-`list_waveform`. Calling one opens the **Wave Insight** tab in DSH's right
-sidebar; the panel follows the session projection, so adding a signal, changing
-the visible range or placing a cursor updates it immediately.
+`remove_signals`, `set_time_range`, `set_cursors`, `zoom_to_cursors`,
+`get_changes`, `get_values`, `search_value`, `summarize_signals`,
+`extract_changes`, `list_waveform` and the read-only design tools (sources,
+modules, declarations, diagnostics). Calling one opens the **Wave Insight** tab
+in DSH's right sidebar; the panel follows the session projection, so adding a
+signal, changing the visible range or placing a cursor updates it immediately.
+`set_time_range` and `zoom_to_cursors` change the visible window (the zoom);
+`set_cursors` only marks two times and never zooms. The tools the two AI
+surfaces share (`find_signals`, `get_changes`, `get_values`,
+`search_value`, `summarize_signals`, `extract_changes`, `add_signals`,
+`remove_signals`, `set_time_range`, `set_cursors`, `zoom_to_cursors` and
+the four design tools) answer alike; the parity table and the rule for adding a
+tool are in [`docs/design/ai-mcp.md`](docs/design/ai-mcp.md).
 
 Two native pieces sit behind the bundle:
 

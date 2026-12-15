@@ -132,6 +132,42 @@ struct ReadSourceArgs {
     path: String,
 }
 
+/// The only file types the source pane may open. A source path ultimately comes
+/// from a model-facing tool, so this is a narrow seam rather than a file opener.
+const SOURCE_EXTENSIONS: [&str; 4] = ["v", "sv", "vh", "svh"];
+/// Upper bound for one `/invoke` source read: generated RTL can be large, but a
+/// path to an enormous file must not exhaust the backend.
+const MAX_SOURCE_BYTES: u64 = 16 * 1024 * 1024;
+
+/// Read one Verilog/SystemVerilog source with an extension and size gate.
+fn read_source_text(path: &Path) -> Result<String, String> {
+    let allowed = path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .map(|extension| extension.to_ascii_lowercase())
+        .map(|extension| SOURCE_EXTENSIONS.contains(&extension.as_str()))
+        .unwrap_or(false);
+    if !allowed {
+        return Err(format!(
+            "read_source opens only Verilog/SystemVerilog sources (.v, .sv, .vh, .svh): {}",
+            path.display()
+        ));
+    }
+    let metadata =
+        std::fs::metadata(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    if !metadata.is_file() {
+        return Err(format!("{}: not a file", path.display()));
+    }
+    if metadata.len() > MAX_SOURCE_BYTES {
+        return Err(format!(
+            "{}: source is too large ({} bytes; the limit is {MAX_SOURCE_BYTES} bytes)",
+            path.display(),
+            metadata.len()
+        ));
+    }
+    std::fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))
+}
+
 fn ok(value: Value) -> Value {
     json!({ "ok": true, "result": value })
 }
@@ -236,9 +272,9 @@ async fn dispatch(state: &AppState, request: InvokeRequest) -> Value {
         // database its source pane uses. Reading a file here is why `/invoke`
         // is token + loopback + same-origin only.
         "read_source" => match parse::<ReadSourceArgs>(&request.args, "read_source") {
-            Ok(args) => match std::fs::read_to_string(&args.path) {
+            Ok(args) => match read_source_text(Path::new(&args.path)) {
                 Ok(text) => ok(json!({ "path": args.path, "text": text })),
-                Err(error) => fail(format!("{}: {error}", args.path)),
+                Err(error) => fail(error),
             },
             Err(error) => error,
         },

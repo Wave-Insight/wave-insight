@@ -8,7 +8,52 @@ an on-disk/transport format.
 
 ## [Unreleased]
 
-Nothing yet: the next wave lands here.
+## [0.24.7] - 2026-12-15
+
+### Added
+
+- `zoom_to_cursors` zooms a viewer to the region between its two time cursors.
+  It is exposed by the DSH plugin and by the desktop MCP server (`UiCommand::
+  ZoomToCursors`), so both AI surfaces keep the same control vocabulary.
+- The DSH plugin's `find_signals` takes the MCP's `mode` and `scope`, and
+  `get_changes` answers the window's start value (`before`) and a capped
+  signal's `nextStart`, matching the desktop server's `find_signals` and
+  `get_changes`. Plugin **0.2.13**.
+- The DSH plugin gains the MCP server's data face: `get_values`,
+  `search_value`, `summarize_signals` and `extract_changes`, each with an
+  optional `path` to read a file that is not shown.
+- The MCP server gains the DSH plugin's read-only design tools:
+  `find_sources`, `list_modules`, `find_declaration` and
+  `get_diagnostics`. They read the RTL next to a dump (or explicit `paths`),
+  and `find_sources` / the design defaults resolve the displayed dump through
+  a snapshot. The two AI surfaces now expose the same data, design and control
+  tools; only the panel-bound `load_waveform` / `list_waveform` /
+  `load_sources` and the MCP's `list_dumps` stay host-specific.
+
+### Fixed
+
+- The DSH plugin's prompt and tool descriptions say plainly that
+  `set_time_range` and `zoom_to_cursors` change the visible window (the zoom)
+  and that `set_cursors` only marks two times and never zooms, so a model asked
+  to zoom no longer reaches for the marker-only cursor tool. The MCP server's
+  instructions and `set_cursors`/`set_time_range` descriptions carry the same
+  distinction.
+- A reversed `start`/`end` pair is swapped by the MCP server's
+  `set_time_range` and `get_changes`, the rule the DSH plugin's tools already
+  used, so the shared control and data calls answer the same way on both
+  surfaces.
+- `find_sources` in the DSH plugin failed its tool call whenever it found source
+  files (the path list was handed to the `get_changes` value renderer). It now
+  renders as text.
+- The DSH plugin no longer puts its per-process viewer URL/token into tool
+  canonical values, projection state or checkpoints; it is injected only into the
+  client projection view at read time. This also fixes a cold-restored session
+  showing the previous run's port.
+- The DSH plugin's `load_waveform` now propagates cancellation during the
+  companion-RTL scan, the viewer handshake accepts a `LISTENING` line split
+  across stdout chunks, and its source tools/`read_source` accept only
+  `.v`/`.sv`/`.vh`/`.svh` (16 MiB cap in `read_source`). Relative paths resolve
+  against the session working directory.
 
 ## [0.24.6] - 2026-11-20
 
