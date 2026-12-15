@@ -34,12 +34,14 @@ jobs:
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             key: win32/x64
-          - os: macos-latest
+          # macOS arm64 hosted runners are frequently capacity-constrained (the
+          # Tauri tag run waited 15 minutes and was cancelled twice on 0.24.8).
+          # The Intel pool is separate; the aarch64 slice cross-links from the
+          # same SDK the same way the x64 pair used to cross-link from arm64.
+          - os: macos-15-intel
             target: aarch64-apple-darwin
             key: darwin/arm64
-          # macos-latest is arm64; clang cross-links the Intel slice from the
-          # same SDK, so the Intel Mac pair comes off the same runner.
-          - os: macos-latest
+          - os: macos-15-intel
             target: x86_64-apple-darwin
             key: darwin/x64
     runs-on: ${{ matrix.os }}
