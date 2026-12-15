@@ -8,6 +8,8 @@ an on-disk/transport format.
 
 ## [Unreleased]
 
+## [0.24.8] - 2026-12-16
+
 ### Fixed
 
 - The dependency lockfile is refreshed to clear the RustSec advisories and
@@ -15,7 +17,8 @@ an on-disk/transport format.
   1.0.157, `serde`/`serde_core`/`serde_derive` 1.0.230 and `pin-project-lite`
   0.2.19. `rmcp` moves to 3.14.0 with its unused default `chrono` feature turned
   off (it formats times through jiff now), so the unmaintained `chrono` advisory
-  leaves the graph without an ignore entry.
+  leaves the graph without an ignore entry. The DSH plugin tarball is rebuilt as
+  **0.2.14** with the same lockfile.
 
 ## [0.24.7] - 2026-12-15
 

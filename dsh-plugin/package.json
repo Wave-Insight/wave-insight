@@ -1,6 +1,6 @@
 {
   "name": "dsh-wave-insight",
-  "version": "0.2.13",
+  "version": "0.2.14",
   "type": "module",
   "description": "Wave Insight waveform tools and a live side panel for DeepSeek Harness",
   "license": "Apache-2.0",

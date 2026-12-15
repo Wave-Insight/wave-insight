@@ -4,6 +4,15 @@ All notable changes to the Wave Insight DSH plugin are documented here. The
 format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Plugin
 versions are independent of the Wave Insight application version.
 
+## [0.2.14] - 2026-12-16
+
+### Changed
+
+- The bundled helper and viewer backend are rebuilt from the refreshed
+  workspace lockfile (the `url`, `cookie`, `serde_json`, `serde` and
+  `pin-project-lite` security/bug-fix bumps), matching the 0.24.8 app release.
+  No tool or UI behavior changed.
+
 ## [0.2.13] - 2026-12-15
 
 ### Added

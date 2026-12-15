@@ -8,15 +8,14 @@ does not duplicate them.
 
 ## Where we are
 
-**0.24.7** brings the DSH plugin to **0.2.13**: the MCP server's data tools
-(`get_values`, `search_value`, `summarize_signals`, `extract_changes`) and
-`zoom_to_cursors` now exist on both AI surfaces, the MCP server gains the
-read-only design tools (`find_sources`, `list_modules`, `find_declaration`,
-`get_diagnostics`), and `find_signals`/`get_changes` answer alike across the two.
-The plugin's viewer URL/token no longer enters tool values or projection
-state/checkpoints, `find_sources` renders its source list correctly, and source
-reads are limited to Verilog/SystemVerilog files. The desktop app and browser
-build are unchanged.
+**0.24.8** is a dependency-security release: the RustSec advisories and yanked
+crates that turned Audit red are cleared by upgrading `url`, `cookie`,
+`serde_json`, `serde` and `pin-project-lite`, and by turning off rmcp's unused
+default `chrono` feature (rmcp 3.14). The DSH plugin is rebuilt as **0.2.14**
+with the same lockfile; there are no user-facing behavior changes.
+
+**0.24.7** brought the DSH plugin to **0.2.13** (the shared AI data/design tools,
+`zoom_to_cursors`, and the viewer URL/token hardening).
 
 **0.24.6** gave the DSH bundle its own npm name, `dsh-wave-insight`, with the
 release job publishing from the same tag through npm Trusted Publishing.
