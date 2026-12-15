@@ -24,8 +24,11 @@ wave-insight-lib = { path = "../wave-insight-lib" }
 wave-insight-companion = { path = "../companion-rtl" }
 
 # The MCP server the AI tools speak. Desktop only: neither rmcp nor its HTTP
-# stack is ever compiled into the wasm bundle.
-rmcp = { version = "3", features = ["transport-streamable-http-server"] }
+# stack is ever compiled into the wasm bundle. `chrono` is a default rmcp
+# feature, but we do not use its chrono-typed annotation helpers (rmcp 3.14
+# formats time through jiff); leaving it on would pull the unmaintained chrono
+# crate into the RUSTSEC audit for no benefit.
+rmcp = { version = "3", default-features = false, features = ["base64", "macros", "server", "transport-streamable-http-server"] }
 axum = "0.8"
 tokio = { version = "1", features = ["rt-multi-thread", "net", "sync", "time"] }
 getrandom = "0.3"
