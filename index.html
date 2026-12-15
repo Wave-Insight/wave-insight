@@ -15,12 +15,12 @@
       therefore never talks to a CDN and works offline / behind a firewall.
     -->
     
-  <link rel="modulepreload" href="/wave-insight/front-end-aaf4b4d24772b37.js" crossorigin="anonymous" integrity="sha384-FUXohRPLy6xLkYufdkEKPIrebedzRN+WYHIb7BzvfliaAfAHG8cUbEXrjCRSbdjM"><link rel="preload" href="/wave-insight/front-end-d57fa6f4a82ec154_bg.wasm" crossorigin="anonymous" integrity="sha384-rxJl5KoLJq3Gaa90iBp/iXCmVtOIggGVoLipm/xr6UvW6nA1k7ZaDJLUnLnM6vB6" as="fetch" type="application/wasm"></head>
+  <link rel="modulepreload" href="/wave-insight/front-end-aaf4b4d24772b37.js" crossorigin="anonymous" integrity="sha384-FUXohRPLy6xLkYufdkEKPIrebedzRN+WYHIb7BzvfliaAfAHG8cUbEXrjCRSbdjM"><link rel="preload" href="/wave-insight/front-end-465faed36900bdba_bg.wasm" crossorigin="anonymous" integrity="sha384-NMJnRc5ORQktl3NmESpzBwqDkBXqx3q6zbd4BgcDVqFphj1+FYO/EZwVWLpjl85Z" as="fetch" type="application/wasm"></head>
 
   <body>
 <script type="module">
 import init, * as bindings from '/wave-insight/front-end-aaf4b4d24772b37.js';
-const wasm = await init({ module_or_path: '/wave-insight/front-end-d57fa6f4a82ec154_bg.wasm' });
+const wasm = await init({ module_or_path: '/wave-insight/front-end-465faed36900bdba_bg.wasm' });
 
 
 window.wasmBindings = bindings;
