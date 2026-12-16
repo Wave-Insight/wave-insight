@@ -8,6 +8,12 @@ does not duplicate them.
 
 ## Where we are
 
+**0.24.9** adds the AI row-style control (`set_signal_style` on both the desktop
+MCP server and the DSH plugin), semantic waveform colours for X-like and
+high-impedance states, and a DSH Wave tab that stays mounted while switching
+conversations; the plugin is **0.2.15**. It also stops a wave-name click from
+entering the empty design resolver when no Verilog is loaded.
+
 **0.24.8** is a dependency-security release: the RustSec advisories and yanked
 crates that turned Audit red are cleared by upgrading `url`, `cookie`,
 `serde_json`, `serde` and `pin-project-lite`, and by turning off rmcp's unused

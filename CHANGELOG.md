@@ -8,13 +8,15 @@ an on-disk/transport format.
 
 ## [Unreleased]
 
+## [0.24.9] - 2026-12-16
+
 ### Added
 
 - `set_signal_style` is available on both AI surfaces (the desktop MCP server
   and the DSH plugin): it sets a row's colour (`#RRGGBB`) and/or display format
   (hex, dec, signed, oct, bin, ascii) while keeping the fields it omits. The DSH
   plugin keeps the styles in its session projection and the viewer applies them
-  through the same row settings the UI dialog edits.
+  through the same row settings the UI dialog edits. Plugin **0.2.15**.
 
 ### Changed
 

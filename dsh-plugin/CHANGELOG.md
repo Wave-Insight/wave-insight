@@ -6,6 +6,8 @@ versions are independent of the Wave Insight application version.
 
 ## [Unreleased]
 
+## [0.2.15] - 2026-12-16
+
 ### Added
 
 - `set_signal_style` sets the colour (`#RRGGBB` / `#RGB`) and/or display format
