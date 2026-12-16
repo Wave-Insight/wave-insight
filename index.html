@@ -7,7 +7,7 @@
     <!-- an empty data icon: the browser stops probing /favicon.ico (a 404 on every load) -->
     <link rel="icon" href="data:," />
 
-    <link rel="stylesheet" href="/wave-insight/styles-bf9d155bfdb738e0.css" integrity="sha384-9Ew0h2hsrgZCFYGbaJQH/PRqA2FM3iOyv5xEOEbQSut6LBjGsWCujnCelaNqfw6O"/>
+    <link rel="stylesheet" href="/wave-insight/styles-9b788967df4c6b0d.css" integrity="sha384-23+XjGmGYXfS/GjUaKSk7sa/o8pv5uSRioAYtjVyApP4AW1UJoPeufluQuG2JLUf"/>
     <!--
       The editor is a pinned, self-hosted monaco build (see monaco/README.md).
       Trunk copies the directory to `dist/monaco/`, i.e. next to the wasm bundle,
@@ -15,12 +15,12 @@
       therefore never talks to a CDN and works offline / behind a firewall.
     -->
     
-  <link rel="modulepreload" href="/wave-insight/front-end-aaf4b4d24772b37.js" crossorigin="anonymous" integrity="sha384-FUXohRPLy6xLkYufdkEKPIrebedzRN+WYHIb7BzvfliaAfAHG8cUbEXrjCRSbdjM"><link rel="preload" href="/wave-insight/front-end-465faed36900bdba_bg.wasm" crossorigin="anonymous" integrity="sha384-NMJnRc5ORQktl3NmESpzBwqDkBXqx3q6zbd4BgcDVqFphj1+FYO/EZwVWLpjl85Z" as="fetch" type="application/wasm"></head>
+  <link rel="modulepreload" href="/wave-insight/front-end-aaf4b4d24772b37.js" crossorigin="anonymous" integrity="sha384-FUXohRPLy6xLkYufdkEKPIrebedzRN+WYHIb7BzvfliaAfAHG8cUbEXrjCRSbdjM"><link rel="preload" href="/wave-insight/front-end-cf4f5907d66f2f62_bg.wasm" crossorigin="anonymous" integrity="sha384-LtmDQ3GjjVBuyyprO7jTUAZcl6CEoRRtlQFWKX7FLMV5vwrx3s2kTXBkWvDeY7Zo" as="fetch" type="application/wasm"></head>
 
   <body>
 <script type="module">
 import init, * as bindings from '/wave-insight/front-end-aaf4b4d24772b37.js';
-const wasm = await init({ module_or_path: '/wave-insight/front-end-465faed36900bdba_bg.wasm' });
+const wasm = await init({ module_or_path: '/wave-insight/front-end-cf4f5907d66f2f62_bg.wasm' });
 
 
 window.wasmBindings = bindings;

@@ -32,6 +32,11 @@
   --cursor-a: #ffd166;
   --cursor-b: #dbe6f5;
 
+  /* unknown (X-like) and high-impedance (Z) states; the canvas mirrors these
+     in wave_show/canvas.rs::palette */
+  --state-x: #ff5c6c;
+  --state-z: #ffd166;
+
   /* type */
   --font-ui: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, "Helvetica Neue", Arial, sans-serif;
   --font-mono: "Cascadia Code", "JetBrains Mono", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
@@ -1263,6 +1268,11 @@ button:active { background: var(--bg-4); }
 
 .wave-value.cursor-a { color: var(--cursor-a); }
 .wave-value.cursor-b { color: var(--cursor-b); }
+/* Unknown/high-impedance wins over the cursor tint: the value column still
+   tells the reader what the trace is showing. The column position and the
+   cursor line/tick badges retain the cursor identity. */
+.wave-value.tone-x { color: var(--state-x); }
+.wave-value.tone-z { color: var(--state-z); }
 
 .axis-line {
   stroke: #2b3648;
