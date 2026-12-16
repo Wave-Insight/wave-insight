@@ -334,8 +334,29 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * Whether DSH already has a Wave Insight tab for this session in its
+     * restored sidebar layout.
+     *
+     * The sidebar's `openTabs` inventory includes tabs restored from
+     * localStorage before their bodies render. When the inventory does not
+     * exist (older DSH), the caller falls back to opening the tab itself.
+     * @param {any} ctx
+     * @param {string} sessionId
+     */
+    function hasWaveTab(ctx, sessionId) {
+      try {
+        const tabs = ctx.sidebarRight?.openTabs?.getSnapshot?.()
+        return Array.isArray(tabs) && tabs.some((tab) => tab?.sessionId === sessionId && tab?.kind === KIND)
+      } catch {
+        return false
+      }
+    }
+
+    /**
      * Open the tab when the on-screen session first carries a dump.
      *
+     * A Wave tab that DSH restored from its per-session sidebar layout is left
+     * where it is (and is not focused): auto-open only supplies a missing tab.
      * Retries are bounded and driven by the projection / mounted-session
      * subscriptions; there is deliberately no page-lifetime polling loop.
      * @param {any} ctx
@@ -364,6 +385,10 @@ window.__ModuleLoader__.load({
       /** @param {string} sessionId @param {number} attempt */
       const openTab = (sessionId, attempt) => {
         if (opened.has(sessionId)) return
+        if (hasWaveTab(ctx, sessionId)) {
+          opened.add(sessionId)
+          return
+        }
         try {
           const controller = ctx.sidebarRight
           if (typeof controller.openTabIn === 'function') controller.openTabIn(sessionId, KIND)
@@ -436,6 +461,11 @@ window.__ModuleLoader__.load({
               kind: KIND,
               title: () => t('title'),
               priority: 'extension',
+              // Keep the viewer (and its wasm state) alive when the user
+              // switches conversations or collapses the right sidebar within
+              // this DSH run. The session projection still rebuilds the panel
+              // after a DSH/Host restart.
+              keepMounted: true,
               guide: [
                 {
                   id: TAB_ID,
@@ -469,7 +499,7 @@ window.__ModuleLoader__.load({
       // Test seam: the pure view-diff helpers, with no runtime effect. The
       // loader ignores unknown exports; `qa/dsh-plugin-client.test.mjs` drives
       // them without a DOM.
-      __test: { viewCommands, sameRange, sameCursors, sameStyle, cursorCommand, STRINGS },
+      __test: { viewCommands, hasWaveTab, sameRange, sameCursors, sameStyle, cursorCommand, STRINGS },
     }
   },
 })

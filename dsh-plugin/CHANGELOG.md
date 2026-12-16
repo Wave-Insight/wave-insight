@@ -17,6 +17,9 @@ versions are independent of the Wave Insight application version.
 
 - The bundled viewer draws unknown (X-like) states red and high-impedance
   states yellow, including 1-bit traces, bus bands/labels and cursor values.
+- The Wave tab keeps its iframe mounted while switching conversations or
+  collapsing the right sidebar within a DSH run. Auto-open only creates a
+  missing tab; an already restored Wave tab is not focused again.
 
 ## [0.2.14] - 2026-12-16
 

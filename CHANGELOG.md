@@ -22,6 +22,9 @@ an on-disk/transport format.
   steps, bus bands and labels, and the cursor value columns; when a value mixes
   X and Z, X wins. Decimal and signed text now print `Z` for a high-impedance-
   only value instead of collapsing every unknown to `X`.
+- The DSH plugin keeps its viewer iframe mounted while switching conversations
+  or collapsing the right sidebar. Auto-open no longer focuses a Wave tab that
+  DSH restored from a session's saved sidebar layout.
 
 ### Fixed
 

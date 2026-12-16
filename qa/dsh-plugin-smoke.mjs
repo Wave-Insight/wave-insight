@@ -788,6 +788,8 @@ test('a resumed session restores its dump on every registry shape', async (t) =>
       timeRange: { start: 5, end: 1600 },
     },
     rows: ['top.clk', 'top.rst'],
+    // AI-set styles are part of the durable view just like rows and cursors.
+    styles: { 'top.clk': { color: [255, 107, 138], format: 'dec' } },
     visible: { start: 100, end: 200 },
     cursors: { one: 10, two: 20 },
     status: 'wave.vcd is loaded',
@@ -816,6 +818,7 @@ test('a resumed session restores its dump on every registry shape', async (t) =>
       })()
       assert.equal(listed.state.dump?.name, 'wave.vcd', 'the resumed session starts from the durable dump')
       assert.deepEqual(listed.state.rows, stale.rows, 'the restored rows come from the log')
+      assert.deepEqual(listed.state.styles, stale.styles, 'the restored AI styles come from the log')
       assert.deepEqual(listed.state.visible, stale.visible, 'the restored window comes from the log')
       assert.equal(listed.state.ui?.url, null, 'the restored state never carries the stale viewer URL')
       const clientView = local.handle.viewOf({ id: 'resumed' })

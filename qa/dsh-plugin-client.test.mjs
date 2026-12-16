@@ -43,7 +43,7 @@ test('client module registers one factory under the package id', () => {
 })
 
 const plugin = registrations[0].factory(require)
-const { viewCommands, sameRange, sameCursors, cursorCommand } = plugin.__test
+const { viewCommands, hasWaveTab, sameRange, sameCursors, cursorCommand } = plugin.__test
 
 test('view diff turns rows, range and cursors into viewer commands', () => {
   const fresh = viewCommands(null, {
@@ -150,6 +150,14 @@ test('view diff sends style changes only for rows that changed', () => {
   ], 'a newly shown row replays its remembered style')
 })
 
+test('auto-open recognises a Wave tab restored by DSH', () => {
+  const restored = [{ sessionId: 'conversation-a', tabId: 'tab1', kind: 'wave-insight', contentId: 'dsh-resource://page/wave-insight' }]
+  assert.equal(hasWaveTab({ sidebarRight: { openTabs: { getSnapshot: () => restored } } }, 'conversation-a'), true)
+  assert.equal(hasWaveTab({ sidebarRight: { openTabs: { getSnapshot: () => restored } } }, 'conversation-b'), false)
+  assert.equal(hasWaveTab({ sidebarRight: { openTabs: { getSnapshot: () => [{ ...restored[0], kind: 'guide' }] } } }, 'conversation-a'), false)
+  assert.equal(hasWaveTab({ sidebarRight: {} }, 'conversation-a'), false, 'an older DSH without the inventory falls back to auto-open')
+})
+
 test('range and cursor comparison is value based', () => {
   assert.equal(sameRange({ start: 1, end: 2 }, { start: 1, end: 2 }), true)
   assert.equal(sameRange({ start: 1, end: 2 }, { start: 1, end: 3 }), false)
@@ -222,6 +230,7 @@ test('apply registers dictionaries, the tab type, the body and auto-open in effe
   assert.equal(tabs[0].id, 'dsh-wave-insight')
   assert.equal(tabs[0].kind, 'wave-insight')
   assert.equal(tabs[0].priority, 'extension')
+  assert.equal(tabs[0].keepMounted, true, 'the viewer survives conversation switches without a reload')
   assert.equal(typeof tabs[0].title, 'function')
   assert.equal(tabs[0].guide.length, 1)
   assert.equal(tabs[0].guide[0].id, 'dsh-wave-insight')

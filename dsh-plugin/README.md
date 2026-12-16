@@ -64,6 +64,11 @@ and desktop builds.
   waveform queries from the native reader. Later tool calls forward view changes
   to that UI (one-way).
 - Reopens from the right-bar guide after the tab was closed.
+- Keeps an opened viewer mounted while switching conversations or collapsing
+  the right sidebar, so this DSH run does not reload the iframe. A Wave tab
+  restored by DSH from its per-session sidebar layout is left in place instead
+  of being focused again; after a Host restart the durable view rebuilds the
+  panel from the session projection.
 
 ## How it is put together
 
