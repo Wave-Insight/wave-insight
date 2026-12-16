@@ -27,6 +27,7 @@ function cloneView(view) {
   return {
     dump: view.dump ? { ...view.dump, timeRange: view.dump.timeRange ? { ...view.dump.timeRange } : null } : null,
     rows: [...(view.rows ?? [])],
+    styles: structuredClone(view.styles ?? {}),
     visible: view.visible ? { ...view.visible } : null,
     cursors: { one: view.cursors?.one ?? null, two: view.cursors?.two ?? null },
     sources: [...(view.sources ?? [])],

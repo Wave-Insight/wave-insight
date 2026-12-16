@@ -10,7 +10,7 @@
 //! renders from the resulting snapshot; it never mutates its own copy.
 
 use super::types::{Cursors, DumpHandle, DumpId, Focus, Layout, Row, Settings, Status, View};
-use wave_insight_lib::waveform::TimeRange;
+use wave_insight_lib::waveform::{ShowType, TimeRange};
 
 // `Layout`, `SetEditorRatio` and `ClearStatus` are the rest of the surface the
 // later R2 steps use; keeping the enum stable makes those steps additive.
@@ -70,6 +70,14 @@ pub enum Action {
     RowSettingChanged {
         indices: Vec<usize>,
         setting: Settings,
+    },
+    /// An AI set the colour and/or number format of the given rows. One field
+    /// absent keeps that part of each row's settings, unlike `RowSettingChanged`
+    /// which replaces the whole `Settings` of every indexed row.
+    RowStyleChanged {
+        indices: Vec<usize>,
+        color: Option<(u8, u8, u8)>,
+        show_type: Option<ShowType>,
     },
 
     /// A dump was opened: it becomes a tab (or, when the same identity is

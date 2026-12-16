@@ -18,7 +18,7 @@ use super::sources::Source;
 use super::state::State;
 use super::types::{
     clamp_ratio, clamp_sidebar, Dialog, DumpHandle, DumpId, Goto, Picker, Row, SessionRestore,
-    Status,
+    Settings, Status,
 };
 use crate::nav::SidebarTree;
 
@@ -685,6 +685,37 @@ pub fn reduce(state: &mut State, action: Action) -> Vec<Effect> {
                 // remember the choice by signal path: the next time this signal
                 // is added (this session or after a reload) it starts like this
                 for path in paths {
+                    state.row_prefs.record(&path, &setting);
+                }
+            }
+        }
+        Action::RowStyleChanged {
+            indices,
+            color,
+            show_type,
+        } => {
+            let mut items = state.rows_items();
+            let mut changed = false;
+            // Collect the new settings before set_rows consumes the row list, so
+            // the per-path memory can be updated with what each row really got.
+            let mut prefs: Vec<(String, Settings)> = Vec::new();
+            for index in indices {
+                if let Some(row) = items.get_mut(index) {
+                    if let Some(color) = color {
+                        row.setting.color = color;
+                    }
+                    if let Some(show_type) = &show_type {
+                        row.setting.show_type = show_type.clone();
+                    }
+                    changed = true;
+                    if !row.path.is_empty() && !prefs.iter().any(|(path, _)| path == &row.path) {
+                        prefs.push((row.path.clone(), row.setting.clone()));
+                    }
+                }
+            }
+            if changed {
+                state.set_rows(items);
+                for (path, setting) in prefs {
                     state.row_prefs.record(&path, &setting);
                 }
             }
@@ -1790,6 +1821,58 @@ mod tests {
         assert!(state.rows.items[0].setting.fixed_active);
         assert!(state.rows.items[1].setting.fixed_active);
         assert!(!state.rows.items[0].chosen);
+    }
+
+    #[test]
+    fn a_style_change_keeps_the_other_settings_and_is_remembered_per_path() {
+        let mut state = state();
+        add(&mut state, "top.pc");
+        let mut setting = Settings::new();
+        setting.fixed_active = true;
+        setting.fixed_point = 2;
+        reduce(
+            &mut state,
+            Action::RowSettingChanged {
+                indices: vec![0],
+                setting,
+            },
+        );
+        reduce(
+            &mut state,
+            Action::RowStyleChanged {
+                indices: vec![0],
+                color: Some((255, 107, 138)),
+                show_type: Some(ShowType::UInt),
+            },
+        );
+        let row = &state.rows.items[0];
+        assert_eq!(row.setting.color, (255, 107, 138));
+        assert_eq!(row.setting.show_type, ShowType::UInt);
+        assert!(
+            row.setting.fixed_active,
+            "the style change kept the fixed-point setting"
+        );
+        assert_eq!(row.setting.fixed_point, 2);
+
+        // Changing only the format keeps the colour (and the other settings).
+        reduce(
+            &mut state,
+            Action::RowStyleChanged {
+                indices: vec![0],
+                color: None,
+                show_type: Some(ShowType::SInt),
+            },
+        );
+        let row = &state.rows.items[0];
+        assert_eq!(row.setting.color, (255, 107, 138));
+        assert_eq!(row.setting.show_type, ShowType::SInt);
+        assert!(row.setting.fixed_active);
+
+        // The row preference remembers the style by path.
+        reduce(&mut state, Action::RowsRemoved { indices: vec![0] });
+        add(&mut state, "top.pc");
+        assert_eq!(state.rows.items[0].setting.color, (255, 107, 138));
+        assert_eq!(state.rows.items[0].setting.show_type, ShowType::SInt);
     }
 
     #[test]

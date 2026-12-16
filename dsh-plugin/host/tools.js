@@ -1,4 +1,4 @@
-// The eighteen model-facing tools.
+// The nineteen model-facing tools.
 //
 // Every tool returns a canonical `{ summary, state }` value: `summary` is the
 // text the model reads, `state` is the whole panel view after the call (null
@@ -29,6 +29,56 @@ const MODEL_VALUES = 64
 const FORMATS = ['hex', 'uint', 'sint', 'oct', 'bin', 'ascii']
 /** The only extensions the source-facing tools and the viewer may read. */
 const SOURCE_EXTENSIONS = new Set(['.v', '.sv', '.vh', '.svh'])
+/** Display formats `set_signal_style` can set on a wave row. */
+const STYLE_FORMATS = new Set(['hex', 'dec', 'signed', 'oct', 'bin', 'ascii'])
+const STYLE_FORMAT_ALIASES = { uint: 'dec', unsigned: 'dec', sint: 'signed', asc: 'ascii' }
+
+/**
+ * A display format name from a tool argument, normalized to the style names
+ * shared with the viewer's `set_signal_style` command.
+ * @param {unknown} value
+ * @returns {string}
+ */
+function styleFormat(value) {
+  if (typeof value !== 'string') {
+    throw waveError('INVALID_ARGS', '"format" must be hex, dec, signed, oct, bin or ascii')
+  }
+  const raw = value.trim().toLowerCase()
+  const normalized = STYLE_FORMAT_ALIASES[raw] ?? raw
+  if (!STYLE_FORMATS.has(normalized)) {
+    throw waveError('INVALID_ARGS', '"format" must be hex, dec, signed, oct, bin or ascii')
+  }
+  return normalized
+}
+
+/**
+ * Parse `#RRGGBB`, `RRGGBB` or `#RGB` into the RGB triple the viewer uses.
+ * @param {unknown} value
+ * @returns {[number, number, number]}
+ */
+function styleColor(value) {
+  if (typeof value !== 'string') {
+    throw waveError('INVALID_ARGS', '"color" must be a hex colour like #ff6b8a')
+  }
+  const text = value.trim().replace(/^#/, '')
+  const short = /^[0-9a-f]{3}$/i.test(text)
+  const long = /^[0-9a-f]{6}$/i.test(text)
+  if (!short && !long) {
+    throw waveError('INVALID_ARGS', '"color" must be #RRGGBB (or #RGB)')
+  }
+  const full = short
+    ? text
+        .split('')
+        .map((character) => character + character)
+        .join('')
+    : text
+  return [0, 2, 4].map((offset) => Number.parseInt(full.slice(offset, offset + 2), 16))
+}
+
+/** @param {number[]} color @returns {string} */
+function formatColor(color) {
+  return `#${color.map((channel) => channel.toString(16).padStart(2, '0')).join('')}`
+}
 /** How long a load waits for the viewer backend before answering anyway. */
 const VIEWER_WAIT_MS = 5_000
 /** Hard cap on the modules one design answer lists. */
@@ -414,6 +464,7 @@ export function createTools({ bridge, sessions, daemon, workingDirectory }) {
         const state = sessions.update(exec, {
           dump,
           rows,
+          styles: previous.styles ?? {},
           visible: range ? { ...range } : null,
           cursors: { one: null, two: null },
           sources,
@@ -594,6 +645,77 @@ export function createTools({ bridge, sessions, daemon, workingDirectory }) {
         }
         const state = sessions.update(exec, { ...view, cursors, status: `cursors ${cursors.one ?? '-'} / ${cursors.two ?? '-'}` })
         return { summary: `cursors ${cursors.one ?? '-'} / ${cursors.two ?? '-'}`, state }
+      },
+    }),
+
+    defineTool({
+      name: 'set_signal_style',
+      description: 'Change how rows currently shown on the wave are displayed: their colour and/or number format. `signals` are full signal paths already on the wave; paths that are not on the wave are reported, not errors. `color` is a hex colour like #ff6b8a (or #f68). `format` is hex, dec (also uint), signed (also sint), oct, bin or ascii. Give color, format or both; an omitted field keeps its current value. Only the displayed wave is affected.',
+      parameters: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          signals: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'Signal paths already on the wave.',
+          },
+          color: { type: 'string', description: 'Hex colour: #RRGGBB, RRGGBB or #RGB.' },
+          format: {
+            type: 'string',
+            enum: ['hex', 'dec', 'signed', 'oct', 'bin', 'ascii', 'uint', 'sint'],
+            description: 'Display format for the listed rows.',
+          },
+        },
+        required: ['signals'],
+      },
+      run: async (args, exec) => {
+        const view = sessions.get(exec)
+        requireDump(view)
+        const wanted = stringList(args.signals, 'signals')
+        if (wanted.length > 200) {
+          throw waveError('INVALID_ARGS', '"signals" may list at most 200 paths')
+        }
+        const hasColor = args.color !== undefined && args.color !== null
+        const hasFormat = args.format !== undefined && args.format !== null
+        if (!hasColor && !hasFormat) {
+          throw waveError('INVALID_ARGS', 'give "color", "format", or both')
+        }
+        const color = hasColor ? styleColor(args.color) : undefined
+        const format = hasFormat ? styleFormat(args.format) : undefined
+        const shown = new Set(view.rows)
+        const updated = wanted.filter((name) => shown.has(name))
+        const notFound = wanted.filter((name) => !shown.has(name))
+        /** @type {Record<string, any>} */
+        const styles = { ...(view.styles ?? {}) }
+        for (const name of updated) {
+          styles[name] = {
+            ...(styles[name] ?? {}),
+            ...(color ? { color } : {}),
+            ...(format ? { format } : {}),
+          }
+        }
+        const state =
+          updated.length > 0
+            ? sessions.update(exec, {
+                ...view,
+                styles,
+                status: `styled ${updated.length} signal(s)`,
+              })
+            : view
+        const parts = []
+        if (updated.length > 0) {
+          const what = []
+          if (color) what.push(`colour ${formatColor(color)}`)
+          if (format) what.push(`format ${format}`)
+          parts.push(`set ${what.join(' and ')} on ${updated.length} row${updated.length === 1 ? '' : 's'}`)
+        } else {
+          parts.push('no rows changed')
+        }
+        if (notFound.length > 0) {
+          parts.push(`not shown: ${notFound.slice(0, 10).join(', ')}${notFound.length > 10 ? ' …' : ''}`)
+        }
+        return { summary: parts.join('; '), state }
       },
     }),
 

@@ -4,6 +4,15 @@ All notable changes to the Wave Insight DSH plugin are documented here. The
 format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Plugin
 versions are independent of the Wave Insight application version.
 
+## [Unreleased]
+
+### Added
+
+- `set_signal_style` sets the colour (`#RRGGBB` / `#RGB`) and/or display format
+  (hex, dec, signed, oct, bin, ascii) of rows already on the wave. The style
+  follows the signal path in the session projection and is replayed to the
+  viewer; omitted fields keep their current value.
+
 ## [0.2.14] - 2026-12-16
 
 ### Changed

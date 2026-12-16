@@ -16,6 +16,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::waveform::ShowType;
+
 /// An inclusive range of dump time steps.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentTimeRange {
@@ -296,6 +298,87 @@ pub struct SetCursorsResult {
     pub two: Option<i32>,
 }
 
+/// How a wave row renders its values.
+///
+/// The agent-facing spelling of the viewer's `ShowType`: `dec` is the unsigned
+/// decimal view and `signed` is the two's-complement view. Lowercase JSON makes
+/// one command shape shared by the MCP server and the DSH plugin.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SignalFormat {
+    Hex,
+    Dec,
+    Signed,
+    Oct,
+    Bin,
+    Ascii,
+}
+
+impl SignalFormat {
+    /// The canonical lowercase name used by tool arguments and results.
+    pub fn name(self) -> &'static str {
+        match self {
+            SignalFormat::Hex => "hex",
+            SignalFormat::Dec => "dec",
+            SignalFormat::Signed => "signed",
+            SignalFormat::Oct => "oct",
+            SignalFormat::Bin => "bin",
+            SignalFormat::Ascii => "ascii",
+        }
+    }
+
+    /// Parse the canonical names and the data tools' aliases (`uint`, `sint`,
+    /// `unsigned`, `asc`).
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "hex" => Some(SignalFormat::Hex),
+            "dec" | "uint" | "unsigned" => Some(SignalFormat::Dec),
+            "signed" | "sint" => Some(SignalFormat::Signed),
+            "oct" => Some(SignalFormat::Oct),
+            "bin" => Some(SignalFormat::Bin),
+            "ascii" | "asc" => Some(SignalFormat::Ascii),
+            _ => None,
+        }
+    }
+
+    pub fn show_type(self) -> ShowType {
+        match self {
+            SignalFormat::Hex => ShowType::Hex,
+            SignalFormat::Dec => ShowType::UInt,
+            SignalFormat::Signed => ShowType::SInt,
+            SignalFormat::Oct => ShowType::Oct,
+            SignalFormat::Bin => ShowType::Bin,
+            SignalFormat::Ascii => ShowType::Ascii,
+        }
+    }
+
+    pub fn from_show_type(show: ShowType) -> Self {
+        match show {
+            ShowType::Hex => SignalFormat::Hex,
+            ShowType::UInt => SignalFormat::Dec,
+            ShowType::SInt => SignalFormat::Signed,
+            ShowType::Oct => SignalFormat::Oct,
+            ShowType::Bin => SignalFormat::Bin,
+            ShowType::Ascii => SignalFormat::Ascii,
+        }
+    }
+}
+
+/// Result of `set_signal_style`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SetSignalStyleResult {
+    /// Paths whose rows were changed (one entry per path, even for expanded bits).
+    pub updated: Vec<String>,
+    /// Paths that are not on the wave.
+    pub not_found: Vec<String>,
+    /// Row count after the change.
+    pub total_rows: usize,
+    /// The applied colour, when one was given.
+    pub color: Option<[u8; 3]>,
+    /// The applied display format, when one was given.
+    pub format: Option<SignalFormat>,
+}
+
 /// Result of `zoom_to_cursors`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ZoomToCursorsResult {
@@ -348,6 +431,16 @@ pub enum UiCommand {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         two: Option<CursorMove>,
     },
+    /// Change how the listed rows render: colour, display format, or both.
+    /// Only paths currently on the wave are changed; fields left absent keep
+    /// their current value.
+    SetSignalStyle {
+        signals: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        color: Option<[u8; 3]>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        format: Option<SignalFormat>,
+    },
 }
 
 /// What the webview answers for one [`UiCommand`].
@@ -360,6 +453,7 @@ pub enum UiResult {
     SetTimeRange(SetTimeRangeResult),
     SetCursors(SetCursorsResult),
     ZoomToCursors(ZoomToCursorsResult),
+    SetSignalStyle(SetSignalStyleResult),
 }
 
 impl UiResult {
@@ -372,6 +466,7 @@ impl UiResult {
             UiResult::SetTimeRange(_) => "set_time_range",
             UiResult::SetCursors(_) => "set_cursors",
             UiResult::ZoomToCursors(_) => "zoom_to_cursors",
+            UiResult::SetSignalStyle(_) => "set_signal_style",
         }
     }
 }
@@ -473,6 +568,11 @@ mod tests {
                 one: Some(CursorMove::Set { time: 12 }),
                 two: Some(CursorMove::Clear),
             },
+            UiCommand::SetSignalStyle {
+                signals: vec!["top.clk".into()],
+                color: Some([255, 107, 138]),
+                format: Some(SignalFormat::Dec),
+            },
         ];
         for command in commands {
             let text = serde_json::to_string(&command).unwrap();
@@ -542,6 +642,13 @@ mod tests {
                 },
                 clamped: false,
                 surface_width: 800.0,
+            }),
+            UiResult::SetSignalStyle(SetSignalStyleResult {
+                updated: vec!["top.clk".into()],
+                not_found: vec!["top.nope".into()],
+                total_rows: 1,
+                color: Some([255, 107, 138]),
+                format: Some(SignalFormat::Dec),
             }),
         ];
         for result in results {

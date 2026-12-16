@@ -20,7 +20,7 @@ use rmcp::service::{RequestContext, RoleServer};
 use rmcp::{ErrorData as McpError, ServerHandler};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
-use wave_insight_lib::agent::{CursorMove, UiCommand, UiResult};
+use wave_insight_lib::agent::{CursorMove, SignalFormat, UiCommand, UiResult};
 
 use super::bridge::UiBridge;
 use super::data::{
@@ -354,6 +354,45 @@ impl AgentHandler {
         serde_json::to_string(&result).map_err(|error| error.to_string())
     }
 
+    async fn set_signal_style(&self, args: SetSignalStyleArgs) -> Result<String, String> {
+        if args.signals.is_empty() {
+            return Err("give at least one signal path".to_string());
+        }
+        if args.signals.len() > 200 {
+            return Err(format!(
+                "too many signals in one call: {} (limit 200)",
+                args.signals.len()
+            ));
+        }
+        if args.color.is_none() && args.format.is_none() {
+            return Err("give `color`, `format`, or both".to_string());
+        }
+        let color = args.color.as_deref().map(parse_signal_color).transpose()?;
+        let format = args
+            .format
+            .as_deref()
+            .map(|value| {
+                SignalFormat::parse(value).ok_or_else(|| {
+                    format!(
+                        "unknown display format '{value}' (expected hex, dec/uint, signed/sint, oct, bin or ascii)"
+                    )
+                })
+            })
+            .transpose()?;
+        let result = self
+            .bridge
+            .request(UiCommand::SetSignalStyle {
+                signals: args.signals,
+                color,
+                format,
+            })
+            .await?;
+        let UiResult::SetSignalStyle(result) = result else {
+            return Err("the window answered a style request with something else".to_string());
+        };
+        serde_json::to_string(&result).map_err(|error| error.to_string())
+    }
+
     // --- design tools -----------------------------------------------------
 
     async fn find_sources(&self, args: FindSourcesArgs) -> Result<String, String> {
@@ -424,10 +463,11 @@ impl ServerHandler for AgentHandler {
              range is inclusive on both ends. Typical flow: `list_dumps` -> \
              `find_signals` -> `get_values` / `get_changes` -> `extract_changes` for a \
              long range. `add_signals`, `remove_signals`, `set_time_range`, \
-             `set_cursors` and `zoom_to_cursors` change what the window shows and act on \
-             the displayed dump (they take no path). `set_time_range` and \
-             `zoom_to_cursors` change the visible window (the zoom); `set_cursors` only \
-             marks two times and never zooms. The read-only design tools \
+             `set_cursors`, `zoom_to_cursors` and `set_signal_style` change what the \
+             window shows and act on the displayed dump (they take no path). \
+             `set_time_range` and `zoom_to_cursors` change the visible window (the zoom); \
+             `set_cursors` only marks two times and never zooms; `set_signal_style` sets \
+             the colour and/or number format of rows already on the wave. The read-only design tools \
              (`find_sources`, `list_modules`, `find_declaration`, `get_diagnostics`) read \
              the RTL behind a waveform: give `paths`, or `dump` (defaults to the displayed \
              dump's companion RTL).",
@@ -476,6 +516,7 @@ impl AgentHandler {
             "set_time_range" => self.set_time_range(parse(arguments)?).await,
             "set_cursors" => self.set_cursors(parse(arguments)?).await,
             "zoom_to_cursors" => self.zoom_to_cursors().await,
+            "set_signal_style" => self.set_signal_style(parse(arguments)?).await,
             "find_sources" => self.find_sources(parse(arguments)?).await,
             "list_modules" => self.list_modules(parse(arguments)?).await,
             "find_declaration" => self.find_declaration(parse(arguments)?).await,
@@ -743,6 +784,35 @@ fn tool_definitions() -> Vec<Tool> {
             json!({ "type": "object", "properties": {}, "additionalProperties": false }),
         ),
         tool(
+            "set_signal_style",
+            "Change how rows already on the displayed wave are shown: their colour and/or \
+             number format. `signals` are hierarchical paths currently on the wave; paths \
+             that are not on the wave are reported, not treated as errors. `color` is \
+             '#RRGGBB' (or '#RGB' or without the hash); `format` is hex, dec (also uint), \
+             signed (also sint), oct, bin or ascii. Give colour, format or both; the \
+             setting that is omitted is left as it was. Use set_time_range / set_cursors \
+             for time navigation.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "signals": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "minItems": 1,
+                        "maxItems": 200
+                    },
+                    "color": { "type": "string", "description": "Hex colour: #RRGGBB, RRGGBB or #RGB." },
+                    "format": {
+                        "type": "string",
+                        "enum": ["hex", "dec", "signed", "oct", "bin", "ascii", "uint", "sint"],
+                        "description": "Display format for the listed rows."
+                    }
+                },
+                "required": ["signals"],
+                "additionalProperties": false
+            }),
+        ),
+        tool(
             "find_sources",
             "List the Verilog/SystemVerilog sources a simulator wrote next to a dump (the \
              SpinalHDL rtl/ layout, plus generated/ and verilog/ aliases, looked for in the \
@@ -991,6 +1061,36 @@ struct SetCursorsArgs {
     two: Option<CursorArg>,
 }
 
+#[derive(Debug, Deserialize)]
+struct SetSignalStyleArgs {
+    signals: Vec<String>,
+    #[serde(default)]
+    color: Option<String>,
+    #[serde(default)]
+    format: Option<String>,
+}
+
+/// Parse `#RRGGBB`, `RRGGBB` or the three-digit shorthand into RGB bytes.
+fn parse_signal_color(value: &str) -> Result<[u8; 3], String> {
+    let text = value.trim();
+    let text = text.strip_prefix('#').unwrap_or(text);
+    if !text.is_ascii() {
+        return Err(format!(
+            "colour '{value}' must be a hex colour like #ff6b8a"
+        ));
+    }
+    let hex = match text.len() {
+        3 => text.chars().flat_map(|c| [c, c]).collect::<String>(),
+        6 => text.to_string(),
+        _ => return Err(format!("colour '{value}' must be #RRGGBB (or #RGB)")),
+    };
+    let byte = |range: std::ops::Range<usize>| {
+        u8::from_str_radix(&hex[range], 16)
+            .map_err(|_| format!("colour '{value}' is not a hex colour"))
+    };
+    Ok([byte(0..2)?, byte(2..4)?, byte(4..6)?])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1018,6 +1118,7 @@ mod tests {
                     "set_time_range",
                     "set_cursors",
                     "zoom_to_cursors",
+                    "set_signal_style",
                     "find_sources",
                     "list_modules",
                     "find_declaration",
@@ -1061,5 +1162,18 @@ mod tests {
     fn bad_arguments_read_as_a_usable_message() {
         let error = parse::<SetTimeRangeArgs>(Map::new()).unwrap_err();
         assert!(error.starts_with("invalid arguments:"), "{error}");
+    }
+
+    #[test]
+    fn colours_and_formats_parse_into_the_style_command_shape() {
+        assert_eq!(parse_signal_color("#ff6b8a").unwrap(), [255, 107, 138]);
+        assert_eq!(parse_signal_color("FF6B8A").unwrap(), [255, 107, 138]);
+        assert_eq!(parse_signal_color("#f68").unwrap(), [255, 102, 136]);
+        assert!(parse_signal_color("#xyzxyz").is_err());
+        assert!(parse_signal_color("#ff6b8").is_err());
+        assert_eq!(SignalFormat::parse("DEC"), Some(SignalFormat::Dec));
+        assert_eq!(SignalFormat::parse("uint"), Some(SignalFormat::Dec));
+        assert_eq!(SignalFormat::parse("signed"), Some(SignalFormat::Signed));
+        assert_eq!(SignalFormat::parse("nope"), None);
     }
 }

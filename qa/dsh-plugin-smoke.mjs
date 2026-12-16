@@ -247,6 +247,7 @@ test('wave-insight host half', async (t) => {
         'remove_signals',
         'search_value',
         'set_cursors',
+        'set_signal_style',
         'set_time_range',
         'summarize_signals',
         'zoom_to_cursors',
@@ -265,6 +266,7 @@ test('wave-insight host half', async (t) => {
     assert.match(harness.promptSections[0].text, /set_time_range and zoom_to_cursors change the visible window/)
     assert.match(harness.promptSections[0].text, /set_cursors only marks two times/)
     assert.match(harness.promptSections[0].text, /get_values reads signals at times/)
+    assert.match(harness.promptSections[0].text, /set_signal_style changes the colour/)
   })
 
   await t.test('a tool that needs a dump fails with a code instead of a fake success', async () => {
@@ -381,6 +383,39 @@ test('wave-insight host half', async (t) => {
     await call('set_cursors', { one: 800, two: 800 })
     await assert.rejects(() => call('zoom_to_cursors', {}), (error) => error.code === 'EMPTY_CURSOR_RANGE')
     await call('set_cursors', { clear: true })
+  })
+
+  await t.test('set_signal_style changes colour and format and keeps the rest', async () => {
+    const styleExec = makeExec('style')
+    const loaded = await call('load_waveform', { path: dump }, styleExec)
+    const signal = loaded.value.state.rows[0]
+    assert.ok(signal, 'the dump has a row to style')
+    const changed = await call(
+      'set_signal_style',
+      { signals: [signal, 'top.nope'], color: '#f68', format: 'dec' },
+      styleExec,
+    )
+    assert.match(changed.value.summary, /set colour #ff6688 and format dec on 1 row/)
+    assert.match(changed.value.summary, /not shown: top\.nope/)
+    assert.deepEqual(changed.value.state.styles[signal], { color: [255, 102, 136], format: 'dec' })
+    const formatOnly = await call('set_signal_style', { signals: [signal], format: 'signed' }, styleExec)
+    assert.deepEqual(formatOnly.value.state.styles[signal], { color: [255, 102, 136], format: 'signed' })
+    const folded = harness.handle.fold('style', {
+      type: 'tool/result',
+      data: { message: { isError: false }, meta: changed.meta },
+    })
+    assert.deepEqual(folded.styles[signal], { color: [255, 102, 136], format: 'dec' })
+    viewSchema.parse({ ...folded, rows: [signal] })
+    for (const invalid of [
+      { signals: [signal] },
+      { signals: [signal], color: 'nope' },
+      { signals: [signal], format: 'bogus' },
+    ]) {
+      await assert.rejects(
+        () => call('set_signal_style', invalid, styleExec),
+        (error) => error.code === 'INVALID_ARGS',
+      )
+    }
   })
 
   await t.test('get_changes returns bounded time/value pairs and deduplicates signals', async () => {

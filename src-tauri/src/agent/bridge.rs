@@ -118,6 +118,7 @@ pub fn command_kind(command: &UiCommand) -> &'static str {
         UiCommand::SetTimeRange { .. } => "set_time_range",
         UiCommand::SetCursors { .. } => "set_cursors",
         UiCommand::ZoomToCursors => "zoom_to_cursors",
+        UiCommand::SetSignalStyle { .. } => "set_signal_style",
     }
 }
 
@@ -239,5 +240,13 @@ mod tests {
             "add_signals"
         );
         assert_eq!(command_kind(&UiCommand::ZoomToCursors), "zoom_to_cursors");
+        assert_eq!(
+            command_kind(&UiCommand::SetSignalStyle {
+                signals: vec![],
+                color: None,
+                format: None,
+            }),
+            "set_signal_style"
+        );
     }
 }

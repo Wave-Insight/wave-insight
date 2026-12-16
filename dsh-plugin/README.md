@@ -12,7 +12,7 @@ and desktop builds.
 - Reads the Verilog/SystemVerilog the dump came from with the same library the
   source pane uses, so a model and the viewer cannot disagree about where a
   signal is declared.
-- Exposes eighteen model-facing tools:
+- Exposes nineteen model-facing tools:
 
   | Tool | Purpose |
   |---|---|
@@ -23,6 +23,7 @@ and desktop builds.
   | `set_time_range` | Zoom the visible time window (clamped to the dump). |
   | `set_cursors` | Place or clear the two time cursors; markers only, it never zooms. |
   | `zoom_to_cursors` | Zoom the window to the region between the two cursors. |
+  | `set_signal_style` | Set a row's colour and/or number format (hex, dec, signed, oct, bin, ascii). |
   | `get_changes` | Return bounded `time=value` pairs plus the window's start value and a paging hint. |
   | `get_values` | Values of signals at up to 256 times, in a display format. |
   | `search_value` | Walk one signal for a value (plain or `0x`/`0b`/`0o`). |
@@ -39,11 +40,12 @@ and desktop builds.
   lines and their per-row value/Δ readouts, while `set_time_range` and
   `zoom_to_cursors` are the tools that change the visible window.
 
-  The eleven tools both AI surfaces share (`find_signals`, `get_changes`,
+  The twelve tools both AI surfaces share (`find_signals`, `get_changes`,
   `get_values`, `search_value`, `summarize_signals`, `extract_changes`,
   `add_signals`, `remove_signals`, `set_time_range`, `set_cursors`,
-  `zoom_to_cursors`) answer the same questions as the desktop MCP server's
-  tools of the same names, and so do the four read-only design tools. This
+  `zoom_to_cursors`, `set_signal_style`) answer the same questions as the
+  desktop MCP server's tools of the same names, and so do the four read-only
+  design tools. This
   bundle adds the panel-bound tools (`load_waveform`, `list_waveform`,
   `load_sources`); the MCP adds `list_dumps` and the arbitrary-file `path`
   default on the shared data tools.
@@ -74,7 +76,7 @@ host/
   daemon.js         loopback viewer lifecycle (one child per Host, refcounted)
   projection.js     the `waveInsight` session projection
   sessions.js       per-session view cache, restored from the projection
-  tools.js          the eighteen tool definitions
+  tools.js          the nineteen tool definitions
   schema.js         dependency-free structural schemas
 client.js           Client half: tab type, slot body, view diff, handshake
 ui/                 built web-remote viewer (wasm + assets)

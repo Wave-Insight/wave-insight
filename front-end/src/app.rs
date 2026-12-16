@@ -2549,6 +2549,53 @@ impl App {
                     }),
                 );
             }
+            UiCommand::SetSignalStyle {
+                signals,
+                color,
+                format,
+            } => {
+                let rows = self.store.select(state::select::rows);
+                let mut indices = Vec::new();
+                let mut updated: Vec<String> = Vec::new();
+                let mut not_found: Vec<String> = Vec::new();
+                for path in &signals {
+                    if updated.contains(path) || not_found.contains(path) {
+                        continue;
+                    }
+                    let mut found = false;
+                    // Expanded bits share the parent path, so every row for a
+                    // listed path is styled together.
+                    for (index, row) in rows.items.iter().enumerate() {
+                        if &row.path == path {
+                            indices.push(index);
+                            found = true;
+                        }
+                    }
+                    if found {
+                        updated.push(path.clone());
+                    } else {
+                        not_found.push(path.clone());
+                    }
+                }
+                if !indices.is_empty() {
+                    self.apply(Action::RowStyleChanged {
+                        indices,
+                        color: color.map(|[red, green, blue]| (red, green, blue)),
+                        show_type: format.map(wave_insight_lib::agent::SignalFormat::show_type),
+                    });
+                }
+                let total_rows = self.store.select(state::select::rows).items.len();
+                crate::agent::send_reply(
+                    id,
+                    UiResult::SetSignalStyle(wave_insight_lib::agent::SetSignalStyleResult {
+                        updated,
+                        not_found,
+                        total_rows,
+                        color,
+                        format,
+                    }),
+                );
+            }
             UiCommand::SetCursors { one, two } => {
                 let mut cursors = self.store.select(state::select::cursors);
                 let apply = |movement: Option<CursorMove>,

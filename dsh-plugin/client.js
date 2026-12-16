@@ -54,8 +54,8 @@ window.__ModuleLoader__.load({
      * `open_path` is not part of this list: opening replaces the viewer's dump
      * asynchronously and the app announces readiness afterwards, so the caller
      * sends it alone and replays the rest on the next handshake.
-     * @param {{rows?: string[], sources?: string[], visible?: {start:number,end:number}|null, cursors?: {one:number|null,two:number|null}}} [previous]
-     * @param {{rows?: string[], sources?: string[], visible?: {start:number,end:number}|null, cursors?: {one:number|null,two:number|null}}} next
+     * @param {{rows?: string[], styles?: Record<string, any>, sources?: string[], visible?: {start:number,end:number}|null, cursors?: {one:number|null,two:number|null}}} [previous]
+     * @param {{rows?: string[], styles?: Record<string, any>, sources?: string[], visible?: {start:number,end:number}|null, cursors?: {one:number|null,two:number|null}}} next
      */
     function viewCommands(previous, next) {
       if (!next) return []
@@ -86,7 +86,37 @@ window.__ModuleLoader__.load({
           two: cursorCommand(next.cursors?.two),
         })
       }
+      // Styling is per path. Send only what differs from the last replay, and
+      // only for paths still on the wave; the viewer applies the fields present
+      // and keeps the row's other settings.
+      const previousStyles = previous?.styles ?? {}
+      const nextStyles = next.styles ?? {}
+      const rows = new Set(next.rows ?? [])
+      for (const [signal, style] of Object.entries(nextStyles)) {
+        if (!rows.has(signal) || !style) continue
+        // A row added after a reload starts with the viewer's own defaults; its
+        // remembered style has to be replayed even when the style map itself
+        // did not change.
+        if (before.includes(signal) && sameStyle(previousStyles[signal], style)) continue
+        const command = { kind: 'set_signal_style', signals: [signal] }
+        if (Array.isArray(style.color)) command.color = [...style.color]
+        if (typeof style.format === 'string') command.format = style.format
+        commands.push(command)
+      }
       return commands
+    }
+
+    /** @param {any} left @param {any} right */
+    function sameStyle(left, right) {
+      if (!left || !right) return left === right
+      if ((left.format ?? null) !== (right.format ?? null)) return false
+      const leftColor = left.color ?? null
+      const rightColor = right.color ?? null
+      if ((leftColor === null) !== (rightColor === null)) return false
+      return (
+        leftColor === null ||
+        (leftColor[0] === rightColor[0] && leftColor[1] === rightColor[1] && leftColor[2] === rightColor[2])
+      )
     }
 
     /** @param {unknown} left @param {unknown} right */
@@ -222,7 +252,7 @@ window.__ModuleLoader__.load({
 
       useEffect(() => {
         sync()
-      }, [view?.dump?.path, view?.rows, view?.visible, view?.cursors, view?.sources, url, sync])
+      }, [view?.dump?.path, view?.rows, view?.styles, view?.visible, view?.cursors, view?.sources, url, sync])
 
       useEffect(() => {
         if (!url) return undefined
@@ -439,7 +469,7 @@ window.__ModuleLoader__.load({
       // Test seam: the pure view-diff helpers, with no runtime effect. The
       // loader ignores unknown exports; `qa/dsh-plugin-client.test.mjs` drives
       // them without a DOM.
-      __test: { viewCommands, sameRange, sameCursors, cursorCommand, STRINGS },
+      __test: { viewCommands, sameRange, sameCursors, sameStyle, cursorCommand, STRINGS },
     }
   },
 })

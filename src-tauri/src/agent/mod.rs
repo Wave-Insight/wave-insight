@@ -57,6 +57,7 @@ pub const TOOL_NAMES: &[&str] = &[
     "set_time_range",
     "set_cursors",
     "zoom_to_cursors",
+    "set_signal_style",
     "find_sources",
     "list_modules",
     "find_declaration",

@@ -93,6 +93,7 @@ uses and never change the wave.
 | `set_time_range` | Clamped to the dump; the answer reports what was applied. |
 | `set_cursors` | `{"time": t}` or `{"clear": true}` per cursor; markers only, never a zoom. |
 | `zoom_to_cursors` | Zooms to the region between the two cursors; both must be set. |
+| `set_signal_style` | Sets a row's colour and/or number format (hex, dec, signed, oct, bin, ascii); omitted fields keep their value. |
 
 All data tools take an optional `path`; absent, the displayed dump is used. The
 control tools address the displayed dump only - switching tabs stays a user
@@ -111,8 +112,15 @@ pub enum UiCommand {
     SetTimeRange { start: u64, end: u64 },
     ZoomToCursors,
     SetCursors { one: Option<CursorMove>, two: Option<CursorMove> },
+    SetSignalStyle { signals: Vec<String>, color: Option<[u8; 3]>, format: Option<SignalFormat> },
 }
 ```
+
+`SignalFormat` is the lowercase `hex`/`dec`/`signed`/`oct`/`bin`/`ascii` spelling
+of the viewer's `ShowType`; `dec` is unsigned decimal and `signed` is two's
+complement. The command carries an RGB triple rather than a CSS string so both
+the MCP host and the DSH plugin parse the same hex input and the UI receives a
+typed value.
 
 `CursorMove` is `Set { time }` or `Clear`; "leave this cursor alone" is the
 *absent* field. `ZoomToCursors` is the one control command with no arguments:
@@ -226,8 +234,9 @@ Not verified here (no desktop GUI in this environment) - the desktop checklist:
 * Writing outside the temp directory, editing RTL, running simulations or
   arbitrary scripts.
 * Targeting a specific dump other than the displayed one, or the split pane.
-* Row formats, row selection and bit expansion through tools (the store owns
-  them; the tools only add/remove whole rows).
+* Row selection and bit expansion through tools (the store owns them; the
+  tools can add/remove whole rows and set a row's colour/format, not its
+  selection or expanded bits).
 * OAuth, remote (non-loopback) access, a stdio transport.
 
 ## 10. The DSH plugin counterpart
@@ -246,6 +255,7 @@ and design reads and the same loopback viewer backend for the panel.
 | zoom to a range | `set_time_range` | `set_time_range` |
 | mark cursors | `set_cursors` (markers only) | `set_cursors` (markers only) |
 | zoom to the cursors | `zoom_to_cursors` | `zoom_to_cursors` |
+| row colour / format | `set_signal_style` | `set_signal_style` |
 | read-only design | `find_sources`, `list_modules`, `find_declaration`, `get_diagnostics` | same |
 | report the displayed dump | `list_dumps` | `list_waveform` |
 | open a dump in the window | — (a user gesture retargets the view) | `load_waveform` |

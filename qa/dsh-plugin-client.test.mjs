@@ -110,6 +110,46 @@ test('view diff opens sources that are new since the last replay', () => {
   const empty = viewCommands(null, { rows: [], sources: [] })
   assert.deepEqual(empty, [], 'a view with no sources opens none')
 })
+test('view diff sends style changes only for rows that changed', () => {
+  const fresh = viewCommands(null, {
+    rows: ['top.clk'],
+    styles: { 'top.clk': { color: [255, 102, 136], format: 'dec' } },
+  })
+  assert.deepEqual(fresh, [
+    { kind: 'add_signals', signals: ['top.clk'] },
+    { kind: 'set_signal_style', signals: ['top.clk'], color: [255, 102, 136], format: 'dec' },
+  ])
+
+  const unchanged = viewCommands(
+    { rows: ['top.clk'], styles: { 'top.clk': { color: [255, 102, 136], format: 'dec' } } },
+    { rows: ['top.clk'], styles: { 'top.clk': { color: [255, 102, 136], format: 'dec' } } },
+  )
+  assert.deepEqual(unchanged, [])
+
+  const formatOnly = viewCommands(
+    { rows: ['top.clk'], styles: { 'top.clk': { color: [255, 102, 136], format: 'dec' } } },
+    { rows: ['top.clk'], styles: { 'top.clk': { color: [255, 102, 136], format: 'signed' } } },
+  )
+  assert.deepEqual(formatOnly, [
+    { kind: 'set_signal_style', signals: ['top.clk'], color: [255, 102, 136], format: 'signed' },
+  ])
+
+  const absent = viewCommands(
+    { rows: [], styles: {} },
+    { rows: [], styles: { 'top.clk': { format: 'dec' } } },
+  )
+  assert.deepEqual(absent, [], 'a style for a row that is not on the wave is not sent')
+
+  const readded = viewCommands(
+    { rows: [], styles: { 'top.clk': { format: 'dec' } } },
+    { rows: ['top.clk'], styles: { 'top.clk': { format: 'dec' } } },
+  )
+  assert.deepEqual(readded, [
+    { kind: 'add_signals', signals: ['top.clk'] },
+    { kind: 'set_signal_style', signals: ['top.clk'], format: 'dec' },
+  ], 'a newly shown row replays its remembered style')
+})
+
 test('range and cursor comparison is value based', () => {
   assert.equal(sameRange({ start: 1, end: 2 }, { start: 1, end: 2 }), true)
   assert.equal(sameRange({ start: 1, end: 2 }, { start: 1, end: 3 }), false)

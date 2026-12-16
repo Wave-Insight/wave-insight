@@ -58,6 +58,7 @@ const PROMPT_SECTION = [
   'Start with load_waveform(path); find_signals/add_signals/remove_signals/set_time_range/set_cursors/zoom_to_cursors/get_changes/list_waveform act on that dump, and the panel follows every call.',
   'set_time_range and zoom_to_cursors change the visible window (the zoom); set_cursors only marks two times for value readouts and never zooms.',
   'Data reads take an optional path (default: the loaded dump) and never change the panel: get_values reads signals at times, search_value walks one signal for a value, summarize_signals counts a range in one pass, and extract_changes writes a bounded CSV.',
+  'set_signal_style changes the colour (a hex colour such as #ff6b8a) and/or the number format (hex, dec, signed, oct, bin, ascii) of rows already on the wave; an omitted field keeps its current value.',
   'The design tools read the Verilog/SystemVerilog behind the dump: find_sources lists the companion RTL next to it, list_modules reports the module definitions and ports, find_declaration locates a hierarchical signal and the spans that drive and read it, and get_diagnostics reports what did not parse or resolve.',
   'Call load_sources to show those sources in the side panel, so the user sees the same design the tools read.',
 ].join(' ')

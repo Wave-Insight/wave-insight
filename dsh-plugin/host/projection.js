@@ -21,7 +21,36 @@ export const META_VERSION = 1
 export const META_KEY = PROJECTION_KEY
 
 /** Bump when the state fields or fold semantics change (checkpoint invalidation). */
-export const STATE_VERSION = 6
+export const STATE_VERSION = 7
+
+/** Display formats `set_signal_style` may set on a row. */
+const STYLE_FORMATS = new Set(['hex', 'dec', 'signed', 'oct', 'bin', 'ascii'])
+
+/** @param {unknown} value @returns {string | null} */
+function checkStyles(value) {
+  if (value === undefined) return null
+  if (!isRecord(value)) return 'styles must be an object'
+  for (const [path, style] of Object.entries(value)) {
+    if (!isRecord(style)) return `styles.${path} must be an object`
+    if (style.color !== undefined) {
+      const color = style.color
+      if (
+        !Array.isArray(color) ||
+        color.length !== 3 ||
+        color.some((channel) => !isInteger(channel) || channel < 0 || channel > 255)
+      ) {
+        return `styles.${path}.color must be three bytes`
+      }
+    }
+    if (style.format !== undefined && !STYLE_FORMATS.has(style.format)) {
+      return `styles.${path}.format is not a known display format`
+    }
+    if (style.color === undefined && style.format === undefined) {
+      return `styles.${path} must set color, format or both`
+    }
+  }
+  return null
+}
 
 /** @param {unknown} value @returns {string | null} */
 function checkDump(value) {
@@ -43,6 +72,8 @@ function checkView(value) {
   if (!Array.isArray(value.rows) || value.rows.some((row) => typeof row !== 'string')) {
     return 'rows must be an array of strings'
   }
+  const styles = checkStyles(value.styles)
+  if (styles) return styles
   const visible = checkRange(value.visible === undefined ? null : value.visible)
   if (visible) return visible
   if (!isRecord(value.cursors)) return 'cursors must be an object'
@@ -67,6 +98,10 @@ export function emptyView() {
   return {
     dump: null,
     rows: [],
+    // Per-path colour/format settings set through the AI tool. A path absent
+    // here keeps whatever the viewer already shows (its own row preferences);
+    // the map is keyed by the full signal path, like the viewer's.
+    styles: {},
     visible: null,
     cursors: { one: null, two: null },
     // The sources the panel's design database has open. They are part of the
@@ -99,6 +134,7 @@ export function sameView(left, right) {
   const rightRows = right.rows ?? []
   if (leftRows.length !== rightRows.length) return false
   if (!leftRows.every((row, index) => row === rightRows[index])) return false
+  if (!sameStyles(left.styles, right.styles)) return false
   const leftSources = left.sources ?? []
   const rightSources = right.sources ?? []
   if (leftSources.length !== rightSources.length) return false
@@ -116,6 +152,25 @@ function sameDump(left, right) {
     (left.signalCount ?? 0) === (right.signalCount ?? 0) &&
     sameRange(left.timeRange, right.timeRange)
   )
+}
+
+/** @param {Record<string, any> | undefined} left @param {Record<string, any> | undefined} right */
+function sameStyles(left, right) {
+  const a = left ?? {}
+  const b = right ?? {}
+  const aKeys = Object.keys(a)
+  const bKeys = Object.keys(b)
+  if (aKeys.length !== bKeys.length) return false
+  return aKeys.every((key) => {
+    const x = a[key]
+    const y = b[key]
+    if (!x || !y) return x === y
+    if ((x.format ?? null) !== (y.format ?? null)) return false
+    const xColor = x.color ?? null
+    const yColor = y.color ?? null
+    if ((xColor === null) !== (yColor === null)) return false
+    return xColor === null || (xColor[0] === yColor[0] && xColor[1] === yColor[1] && xColor[2] === yColor[2])
+  })
 }
 
 function sameRange(left, right) {

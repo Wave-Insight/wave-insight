@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Wave Insight 波形",
-    "description": "为 AI 提供 18 个波形与 RTL 工具，支持 VCD、FST、GHW 与 FSDB 波形，并在右侧边栏中显示真正的 Wave Insight 波形界面。先用 load_waveform 加载文件；find_signals、add_signals、remove_signals、set_time_range、set_cursors、zoom_to_cursors、get_changes、get_values、search_value、summarize_signals、extract_changes、list_waveform 作用于当前波形，find_sources、list_modules、find_declaration、get_diagnostics、load_sources 读取并展示波形背后的 Verilog/SystemVerilog。数据类与设计类工具还接受 path 来读取其他文件，且不会改动面板；set_time_range 与 zoom_to_cursors 决定可见窗口，set_cursors 只放两条标记线。界面由插件启动的本地回环后端托管，并通过内存映射读取波形。支持的所有平台（Windows x64、Linux x64、macOS ARM64、macOS x64）都在包内附带模型侧 helper 与界面后端。"
+    "description": "为 AI 提供 19 个波形与 RTL 工具，支持 VCD、FST、GHW 与 FSDB 波形，并在右侧边栏中显示真正的 Wave Insight 波形界面。先用 load_waveform 加载文件；find_signals、add_signals、remove_signals、set_time_range、set_cursors、zoom_to_cursors、set_signal_style、get_changes、get_values、search_value、summarize_signals、extract_changes、list_waveform 作用于当前波形，find_sources、list_modules、find_declaration、get_diagnostics、load_sources 读取并展示波形背后的 Verilog/SystemVerilog。数据类与设计类工具还接受 path 来读取其他文件，且不会改动面板；set_time_range 与 zoom_to_cursors 决定可见窗口，set_cursors 只放两条标记线，set_signal_style 设置行的颜色与显示格式。界面由插件启动的本地回环后端托管，并通过内存映射读取波形。支持的所有平台（Windows x64、Linux x64、macOS ARM64、macOS x64）都在包内附带模型侧 helper 与界面后端。"
   }
 }
