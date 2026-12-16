@@ -14,6 +14,7 @@ use wave_insight_lib::waveform::{BitValue, WaveValue};
 
 use crate::wave_show::geometry::{crisp, Time, View, ROW_HEIGHT};
 use crate::wave_show::util::signal_things::{RowKind, RowValues, SignalItem};
+use crate::wave_show::util::value_tone::{self, ValueTone};
 use crate::wave_show::Settings;
 
 /// Palette, mirrored from `:root` in `styles.css`.
@@ -29,6 +30,10 @@ mod palette {
     pub const CHOSEN: &str = "rgba(76, 194, 255, 0.10)";
     pub const CURSOR_A: &str = "#ffd166";
     pub const CURSOR_B: &str = "#dbe6f5";
+    /// X-like unknown states; mirrored by `--state-x` in styles.css.
+    pub const STATE_X: &str = "#ff5c6c";
+    /// High-impedance states; mirrored by `--state-z` in styles.css.
+    pub const STATE_Z: &str = "#ffd166";
     pub const TEXT: &str = "#9aa8bb";
     pub const MUTED: &str = "#2a3444";
     pub const DRAG: &str = "rgba(76, 194, 255, 0.14)";
@@ -393,18 +398,21 @@ fn draw_bool_trace(
     stats: &mut PaintStats,
 ) {
     let (start, end) = frame.view.window(width);
-    context.set_stroke_style_str(color);
     context.set_line_width(line_width);
     context.set_line_join("round");
 
-    let mut level = match values.value_at(start) {
-        Some(value) => bool_level(value, top),
-        None => f64::NAN,
-    };
+    let initial = values.value_at(start);
+    let mut level = initial
+        .map(|value| bool_level(value, top))
+        .unwrap_or(f64::NAN);
+    let mut tone = initial.map(value_tone::of).unwrap_or(ValueTone::Known);
     let mut started = !level.is_nan();
 
     context.begin_path();
     if started {
+        // Known steps use the row's colour; X-like and high-Z steps change the
+        // stroke colour (and start a new path) at the transition into them.
+        context.set_stroke_style_str(tone_color(tone, color));
         context.move_to(0.0, level);
     }
     values.for_each_change(start, end, &frame.view, width, |x, value| {
@@ -417,16 +425,31 @@ fn draw_bool_trace(
         // visible. Bus bands looked fine because their diagonals leave ink
         // on both sides.
         let x = crisp(x, dpr);
-        let next = bool_level(value, top);
+        let next_level = bool_level(value, top);
+        let next_tone = value_tone::of(value);
         if started {
             context.line_to(x, level);
-            context.line_to(x, next);
+            if next_tone == tone {
+                context.line_to(x, next_level);
+            } else {
+                // Close the old segment at its level, then start the new tone
+                // on the vertical edge so the colour change happens exactly at
+                // the transition column.
+                context.stroke();
+                context.begin_path();
+                context.set_stroke_style_str(tone_color(next_tone, color));
+                context.move_to(x, level);
+                context.line_to(x, next_level);
+            }
         } else {
-            //no value before the window: this change defines the first level
-            context.move_to(0.0, next);
+            // no value before the window: this change defines the first level
+            context.begin_path();
+            context.set_stroke_style_str(tone_color(next_tone, color));
+            context.move_to(0.0, next_level);
             started = true;
         }
-        level = next;
+        level = next_level;
+        tone = next_tone;
     });
     if started {
         context.line_to(trace_end_x(frame, width), level);
@@ -480,17 +503,18 @@ fn draw_bus_trace(
     let (start, end) = frame.view.window(width);
     let setting = Settings::new();
 
-    context.set_stroke_style_str(color);
     context.set_line_width(line_width);
     // the diagonal joins look wrong with the default miter of a thin line
     context.set_line_join("round");
+    // One path per run of the same tone: known bands use `color`, X-like bands
+    // are red and high-impedance bands are yellow.
+    let mut bands = BandStroke::new(context, color, line_width);
 
     // The value in effect at the left edge; `None` before the history starts.
     let mut current = values.value_at(start);
     // Where the band of `current` begins, in surface pixels.
     let mut segment_start = 0.0f64;
 
-    context.begin_path();
     values.for_each_change(start, end, &frame.view, width, |x, value| {
         stats.changes += 1;
         // one crisp column per change, shared with the cursor lines (see
@@ -508,19 +532,14 @@ fn draw_bus_trace(
             // transition edge
             return;
         }
-        band.trace(
-            context,
-            segment_start,
-            x,
-            segment_start <= 0.0,
-            false,
-            line_width,
-        );
+        let tone = value_tone::of(previous);
+        bands.add(band, segment_start, x, segment_start <= 0.0, false, tone);
         stats.bands += 1;
         if labels {
             label_segment(
                 context,
                 previous,
+                tone,
                 &setting,
                 format_width,
                 segment_start,
@@ -538,19 +557,14 @@ fn draw_bus_trace(
         // an empty surface
         let end_x = trace_end_x(frame, width);
         if end_x > segment_start {
-            band.trace(
-                context,
-                segment_start,
-                end_x,
-                segment_start <= 0.0,
-                true,
-                line_width,
-            );
+            let tone = value_tone::of(value);
+            bands.add(band, segment_start, end_x, segment_start <= 0.0, true, tone);
             stats.bands += 1;
             if labels {
                 label_segment(
                     context,
                     value,
+                    tone,
                     &setting,
                     format_width,
                     segment_start,
@@ -562,7 +576,69 @@ fn draw_bus_trace(
             }
         }
     }
-    context.stroke();
+    bands.finish();
+}
+
+/// Accumulates bus-band outlines into one path per value tone.
+///
+/// A run of known segments stays one `stroke()` with the row/series colour,
+/// exactly like the renderer used to draw every band in one path. Only an
+/// X-like or high-Z run opens another path, so dense known buses pay nothing
+/// for the semantic colours.
+struct BandStroke<'a> {
+    context: &'a CanvasRenderingContext2d,
+    color: &'a str,
+    line_width: f64,
+    tone: Option<ValueTone>,
+    open: bool,
+}
+
+impl<'a> BandStroke<'a> {
+    fn new(context: &'a CanvasRenderingContext2d, color: &'a str, line_width: f64) -> Self {
+        Self {
+            context,
+            color,
+            line_width,
+            tone: None,
+            open: false,
+        }
+    }
+
+    fn add(
+        &mut self,
+        band: &Band,
+        from: f64,
+        to: f64,
+        open_start: bool,
+        open_end: bool,
+        tone: ValueTone,
+    ) {
+        if self.tone != Some(tone) {
+            if self.open {
+                self.context.stroke();
+            }
+            self.context
+                .set_stroke_style_str(tone_color(tone, self.color));
+            self.context.begin_path();
+            self.tone = Some(tone);
+            self.open = true;
+        }
+        band.trace(
+            self.context,
+            from,
+            to,
+            open_start,
+            open_end,
+            self.line_width,
+        );
+    }
+
+    fn finish(&mut self) {
+        if self.open {
+            self.context.stroke();
+            self.open = false;
+        }
+    }
 }
 
 /// The vertical geometry of one bus row. The wave convention draws a multi bit
@@ -943,6 +1019,7 @@ fn measured_char_widths(
 fn label_segment(
     context: &CanvasRenderingContext2d,
     value: &WaveValue,
+    tone: ValueTone,
     setting: &Settings,
     format_width: usize,
     from: f64,
@@ -997,7 +1074,9 @@ fn label_segment(
     };
     stats.labels += 1;
     record_label(&drawn);
-    context.set_fill_style_str(palette::TEXT);
+    // Known labels stay the neutral text colour; X/Z labels carry the same
+    // semantic colour as their band.
+    context.set_fill_style_str(tone_color(tone, palette::TEXT));
     let y = (upper + lower) / 2.0;
     context.set_text_baseline("middle");
     //centred in the band, like every waveform viewer draws a bus value
@@ -1061,6 +1140,17 @@ fn draw_cursors(
         context.move_to(x, 0.0);
         context.line_to(x, height);
         context.stroke();
+    }
+}
+
+/// The stroke/fill colour for a value tone: X-like states are red, high-Z
+/// states yellow, and fully known values keep the row/series colour (or the
+/// neutral label colour passed as `base`).
+fn tone_color(tone: ValueTone, base: &str) -> &str {
+    match tone {
+        ValueTone::Known => base,
+        ValueTone::Unknown => palette::STATE_X,
+        ValueTone::HighZ => palette::STATE_Z,
     }
 }
 

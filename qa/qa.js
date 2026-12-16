@@ -294,6 +294,26 @@ window.__qa = {
       return ink;
     } catch (error) { return -1; }
   },
+  // Pixels of the semantic unknown (red) and high-impedance (yellow) colours
+  // inside one horizontal band given in css pixels from the surface top.
+  surfaceTones(y0, y1){
+    const c = this.surface(); if (!c) return null;
+    const ctx = c.getContext('2d'); if (!ctx) return null;
+    const scale = c.height / (c.clientHeight || c.height || 1);
+    const top = Math.max(0, Math.round(y0 * scale));
+    const bottom = Math.min(c.height, Math.round(y1 * scale));
+    try {
+      const d = ctx.getImageData(0, top, c.width, Math.max(1, bottom - top)).data;
+      let x = 0, z = 0;
+      for (let i = 0; i < d.length; i += 4) {
+        const r = d[i], g = d[i + 1], b = d[i + 2], a = d[i + 3];
+        if (a < 40) continue;
+        if (r > 220 && g < 140 && b < 160 && b > 40 && r - g > 80) x += 1;
+        else if (r > 220 && g > 180 && b < 140 && g - b > 50) z += 1;
+      }
+      return { x, z };
+    } catch (error) { return 'no-pixels:' + String(error); }
+  },
   watchMutations(sel){
     const target = document.querySelector(sel);
     if (!target) return false;
@@ -1368,6 +1388,64 @@ scenarios.noSourceControls = async (cdp) => {
   await cdp.shot('qa-no-source-controls.png');
 };
 
+// X-like unknown states are red and high-impedance states are yellow, on
+// 1-bit traces, bus bands/labels and the cursor value columns.
+scenarios.unknownStates = async (cdp) => {
+  await boot(cdp);
+  await cdp.upload([path.join(FIXTURES, 'unknown.vcd')]);
+  const ok = await waitStatus(cdp, 'waveform loaded', 25000);
+  await sleep(600);
+  check('unknown: loaded', !!ok, (await state(cdp)).status);
+  for (const name of ['xbit', 'zbit', 'xbus', 'zbus', 'mixbus', 'kbus']) {
+    await cdp.eval(`window.__qa.clickSignal(${JSON.stringify(name)})`);
+    await sleep(250);
+  }
+  await sleep(900);
+  let s = await state(cdp);
+  note('unknown rows', s.waveLabels);
+  check('unknown: six rows added', s.waveNames.length === 6, s.waveNames);
+
+  const labels = await cdp.eval('window.__qa.bandLabels()');
+  note('unknown labels', labels);
+  const shown = labels.labels || [];
+  check('unknown: X and Z band labels are present',
+    shown.some((text) => /x/i.test(text)) && shown.some((text) => /z/i.test(text)), shown);
+
+  // Row height is 30 css px; all six rows are at the top and unscrolled.
+  const tones = [];
+  for (let row = 0; row < 6; row++) {
+    tones.push(await cdp.eval(`window.__qa.surfaceTones(${row * 30}, ${(row + 1) * 30})`));
+  }
+  note('unknown row tones', tones);
+  const named = { xbit: 0, zbit: 1, xbus: 2, zbus: 3, mixbus: 4, kbus: 5 };
+  check('unknown: the single-bit X row is red', tones[named.xbit] && tones[named.xbit].x > 0, tones[named.xbit]);
+  check('unknown: the single-bit Z row is yellow', tones[named.zbit] && tones[named.zbit].z > 0, tones[named.zbit]);
+  check('unknown: the X bus row is red', tones[named.xbus] && tones[named.xbus].x > 0, tones[named.xbus]);
+  check('unknown: the Z bus row is yellow', tones[named.zbus] && tones[named.zbus].z > 0, tones[named.zbus]);
+  check('unknown: the mixed X bus row is red', tones[named.mixbus] && tones[named.mixbus].x > 0, tones[named.mixbus]);
+  check('unknown: a known row has no X/Z ink',
+    tones[named.kbus] && tones[named.kbus].x === 0 && tones[named.kbus].z === 0, tones[named.kbus]);
+
+  // A cursor at the left edge puts X/Z text in the value column; its
+  // semantic tone class must win over the cursor tint.
+  const canvas = await cdp.eval(`window.__qa.rect('.wave-canvas')`);
+  await cdp.clickAt(canvas.x + 40, canvas.y + 15);
+  await sleep(900);
+  const values = await cdp.eval(`[...document.querySelectorAll('.wave-name-cell')].map((cell) => {
+    const v = cell.querySelector('.wave-value');
+    return v ? { text: v.innerText, class: v.className, color: getComputedStyle(v).color } : null;
+  })`);
+  note('unknown value column', values);
+  check('unknown: cursor X values are red in the value column',
+    values[0] && values[0].class.indexOf('tone-x') >= 0 && values[2] && values[2].class.indexOf('tone-x') >= 0, values);
+  check('unknown: cursor Z values are yellow in the value column',
+    values[1] && values[1].class.indexOf('tone-z') >= 0 && values[3] && values[3].class.indexOf('tone-z') >= 0, values);
+  check('unknown: a known value keeps the cursor tint',
+    values[5] && values[5].class.indexOf('tone-') < 0, values[5]);
+  check('unknown: no exceptions', (await exceptions(cdp)).length === 0, await exceptions(cdp));
+  await cdp.shot('qa-unknown.png');
+};
+
 scenarios.inspector = async (cdp) => {
   await boot(cdp);
   await cdp.upload([path.join(FIXTURES, 'top.sv'), path.join(FIXTURES, 'cpu.sv'), path.join(FIXTURES, 'wave.vcd')]);
@@ -1888,7 +1966,7 @@ scenarios.deepWave = async (cdp) => {
   const unknownInk = await cdp.eval('window.__qa.surfaceInk(0, 60)');
   note('z/x row', { debug: unknownDebug, ink: unknownInk });
   check('deep: the z/x rows are drawn', !!unknownDebug && unknownDebug.changes > 0 && unknownInk > 0, { changes: unknownDebug && unknownDebug.changes, ink: unknownInk });
-  retired('deep: unknown values are shown (z/x)', 'canvas labels are not DOM readable; z/x formatting is covered by the value formatter unit tests and the format-hash assertions');
+  retired('deep: unknown values are shown (z/x)', 'canvas labels are not DOM readable; unknown/high-Z colours are covered by unknownStates and the value formatter unit tests');
 
   // cursor time must not change when the trace is zoomed.
   // A cursor on the very first time step sits at x = 0 forever (0 - x_axis is

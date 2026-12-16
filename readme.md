@@ -326,6 +326,13 @@ while the editor inlay hints, the export files and the find box keep the
 Verilog-style radix form (`'h25`). A bus value too long for its band is
 shortened with `…` instead of disappearing.
 
+Unknown and high-impedance states get their own colours, like other waveform
+viewers: X-like bits (`x`, `u`, `w`, `-`) are drawn red, Z (floating) bits are
+drawn yellow. This applies to 1-bit steps, bus bands and their labels, and the
+cursor value columns; a value mixing X and Z is shown as unknown (red). The
+decimal and signed formats print `Z` for a high-impedance-only value and `X`
+for any unknown bit, so the text and the colour agree.
+
 - **Export**: the settings dialog's `CSV (row)`, `TXT (row)`, `CSV (all rows)`
   and `MAT (row)` buttons write a row as `time,value` CSV, `<time> <value>` TXT or
   a MATLAB level-5 file, or every row as one long-format `time,signal,value` CSV.

@@ -1169,7 +1169,7 @@ function __wbg_get_imports() {
     };
     return {
         __proto__: null,
-        "./front-end-82635604c029e767_bg.js": import0,
+        "./front-end-ed3d19d38da40898_bg.js": import0,
     };
 }
 
@@ -1624,7 +1624,7 @@ async function __wbg_init_once(module_or_path) {
     }
 
     if (module_or_path === undefined) {
-        module_or_path = new URL('front-end-82635604c029e767_bg.wasm', import.meta.url);
+        module_or_path = new URL('front-end-ed3d19d38da40898_bg.wasm', import.meta.url);
     }
     const imports = __wbg_get_imports();
 

@@ -16,6 +16,13 @@ an on-disk/transport format.
   plugin keeps the styles in its session projection and the viewer applies them
   through the same row settings the UI dialog edits.
 
+### Changed
+
+- X-like unknown states are drawn red and high-impedance states yellow on 1-bit
+  steps, bus bands and labels, and the cursor value columns; when a value mixes
+  X and Z, X wins. Decimal and signed text now print `Z` for a high-impedance-
+  only value instead of collapsing every unknown to `X`.
+
 ### Fixed
 
 - Clicking a wave row's name before any Verilog is loaded now short-circuits to

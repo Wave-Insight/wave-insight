@@ -1,0 +1,48 @@
+$date qa unknown-state fixture $end
+$version wave-insight qa $end
+$timescale 1ns $end
+$scope module top $end
+  $var wire 1 ! xbit $end
+  $var wire 1 " zbit $end
+  $var wire 8 # xbus [7:0] $end
+  $var wire 8 $ zbus [7:0] $end
+  $var wire 8 % mixbus [7:0] $end
+  $var wire 8 & kbus [7:0] $end
+$upscope $end
+$enddefinitions $end
+$dumpvars
+x!
+z"
+bxxxxxxxx #
+bzzzzzzzz $
+b0000xxxx %
+b00000000 &
+$end
+#20
+0!
+0"
+b00000000 #
+b00000000 $
+b00001111 %
+b00000001 &
+#40
+1!
+1"
+b00000001 #
+b00000001 $
+b00001111 %
+b00000010 &
+#60
+x!
+z"
+bxxxxxxxx #
+bzzzzzzzz $
+b0000xxxx %
+b00000011 &
+#80
+z!
+x"
+bzzzzzzzz #
+bxxxxxxxx $
+bzzzz0000 %
+b00000100 &

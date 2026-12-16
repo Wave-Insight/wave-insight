@@ -27,6 +27,7 @@ use super::settings::Settings;
 use super::signal::SignalName;
 use super::time::{build_axis, Time as TimeBar};
 use super::util::signal_things::{derive_bit, leaf_name, RowValues, SignalItem, SignalThings};
+use super::util::value_tone::{self, ValueTone};
 use super::windowed::{self, WindowRequest};
 
 /// Rows around the viewport that are kept decoded once they were shown, so a
@@ -651,7 +652,7 @@ impl Component for WaveShow {
                                 // the cell then adds one shared-width column,
                                 // even while the row's window is still decoding
                                 // (an empty string keeps the columns aligned).
-                                let value = self
+                                let value1 = self
                                     .cursors
                                     .one
                                     .map(|_| self.value_text_at(idx, item, self.cursors.one).unwrap_or_default());
@@ -673,8 +674,10 @@ impl Component for WaveShow {
                                     full={full}
                                     choose={item.choose}
                                     top={idx as f64 * ROW_HEIGHT}
-                                    value={value}
-                                    value2={value2}
+                                    value={value1.as_ref().map(|(text, _)| text.clone())}
+                                    value_tone={value1.as_ref().map(|(_, tone)| *tone).unwrap_or_default()}
+                                    value2={value2.as_ref().map(|(text, _)| text.clone())}
+                                    value2_tone={value2.as_ref().map(|(_, tone)| *tone).unwrap_or_default()}
                                     menu={link.callback(move |()| Msg::ShowMenu(idx))}
                                     onjump={link.callback(move |()| Msg::Jump(idx))}
                                     onclick={link.callback(move |()| Msg::NameClick(idx))}/>}
@@ -1375,26 +1378,42 @@ impl WaveShow {
         self.cursor_preview.unwrap_or(self.cursors)
     }
 
-    /// The formatted value of one row at a cursor, for the value column.
+    /// The formatted value of one row at a cursor, plus its X/Z colour tone,
+    /// for the value column.
     ///
     /// `None` when the cursor is not set, the row has no decoded value (it is
     /// outside the decode window) or the value has no textual form (an event).
     #[allow(unused_variables)] // row is used by the tauri-gated readout cache
-    fn value_text_at(&self, row: usize, item: &SignalItem, cursor: Option<i32>) -> Option<String> {
+    fn value_text_at(
+        &self,
+        row: usize,
+        item: &SignalItem,
+        cursor: Option<i32>,
+    ) -> Option<(String, ValueTone)> {
         let cursor = cursor?;
         if cursor < 0 {
             return None;
         }
         // a native cursor outside the fetched window has its rendered value
-        // cached from dump_value_at (already formatted with the row's show type)
+        // cached from dump_value_at (already formatted with the row's show type).
+        // Parse that text back only to recover the X/Z tone; the column still
+        // shows the backend's own text unchanged.
         #[cfg(any(feature = "tauri", feature = "web-remote"))]
         if let Some(text) = self.native_cursor.get(row, cursor) {
             if !text.is_empty() {
-                return Some(text.to_string());
+                let tone = crate::remote::parse_rendered(
+                    text,
+                    item.format_width(),
+                    &item.setting.show_type,
+                )
+                .map(|value| value_tone::of(&value))
+                .unwrap_or_default();
+                return Some((text.to_string(), tone));
             }
         }
         let value = item.values.value_at(cursor as Time)?;
-        canvas::value_text(value, item.format_width(), &item.setting)
+        let text = canvas::value_text(value, item.format_width(), &item.setting)?;
+        Some((text, value_tone::of(value)))
     }
 
     /// The widest value text (in characters) the rows now on screen can print.

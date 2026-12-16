@@ -412,7 +412,8 @@ mod tests {
 
     /// `Bits::render` is the `ShowType` formatter; it must agree with the old
     /// `BitsData::to_string(bitcount, showtype)` for every value the viewer
-    /// draws. These are the old expectations, expressed as bit vectors.
+    /// draws. The decimal form deliberately keeps `Z` for a high-impedance-only
+    /// vector so it can be told apart from an X/unknown value.
     #[test]
     fn render_matches_the_old_formatter() {
         use crate::waveform::ShowType;
@@ -426,7 +427,7 @@ mod tests {
         let z = Bits::from_chunk(&[(1, 1), (0, 123)], 10);
         assert_eq!(z.render(10, &ShowType::Bin), "0z01111011");
         assert_eq!(z.render(10, &ShowType::Hex), "z7b");
-        assert_eq!(z.render(10, &ShowType::UInt), "X");
+        assert_eq!(z.render(10, &ShowType::UInt), "Z");
 
         //a value narrower than the display width is clamped, not a panic
         let narrow = Bits::from_chunk(&[(0, 0x18)], 5);

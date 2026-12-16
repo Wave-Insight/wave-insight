@@ -63,7 +63,7 @@ staged build at `/` and the fixtures at `/fixtures/` (the drop scenario fetches
 Scenario list (the runner's `--list` prints it, default is all):
 
 `empty`, `vcd`, `fst`, `bothDumps`, `sourcesOnly`, `sourcesAndDump`,
-`clickToAdd`, `waveJump`, `signalClickNoSource`, `noSourceControls`, `inspector`, `lsp`, `zoomPan`, `cursors`, `formats`,
+`clickToAdd`, `waveJump`, `signalClickNoSource`, `noSourceControls`, `unknownStates`, `inspector`, `lsp`, `zoomPan`, `cursors`, `formats`,
 `signalsSelect`, `blockAdd`,
 `colourAndDelete`, `layout`, `drop`, `badInputs`, `tabClose`, `deepWave`,
 `deepEditor`, `deepSidebar`, `keysInEditor`, `addWithClosedTabs`, `extras`,

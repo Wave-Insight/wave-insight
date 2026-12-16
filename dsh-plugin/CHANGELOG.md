@@ -13,6 +13,11 @@ versions are independent of the Wave Insight application version.
   follows the signal path in the session projection and is replayed to the
   viewer; omitted fields keep their current value.
 
+### Changed
+
+- The bundled viewer draws unknown (X-like) states red and high-impedance
+  states yellow, including 1-bit traces, bus bands/labels and cursor values.
+
 ## [0.2.14] - 2026-12-16
 
 ### Changed

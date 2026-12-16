@@ -135,12 +135,30 @@ fn hex_string(value: &[(u8, u8)], bitcount: usize) -> String {
     String::from_utf8(ret).unwrap_or_else(|_| "error".to_owned())
 }
 
+/// The letter decimal presentations use for a value that is not a number.
+///
+/// `X` for any unknown bit, `Z` when every unknown bit is high impedance: a
+/// floating bus is not the same thing as an undriven/unknown one, and the wave
+/// view shows them in different colours. `None` when the value is numeric.
+fn unknown_letter(value: &[(u8, u8)]) -> Option<&'static str> {
+    if !value.iter().any(|(xz, _)| *xz != 0) {
+        return None;
+    }
+    // A group with an X-like bit has `xz & !num != 0`; high-Z groups have
+    // `xz == num`. Known groups have xz == 0 and satisfy both tests.
+    if value.iter().any(|(xz, num)| *xz & !*num != 0) {
+        Some("X")
+    } else {
+        Some("Z")
+    }
+}
+
 fn uint_string(value: &[(u8, u8)]) -> String {
     use num::BigUint;
-    let has_xz = value.iter().map(|(xz, _)| xz).any(|&xz| xz != 0);
-    if has_xz {
-        "X".to_owned()
-    } else {
+    if let Some(letter) = unknown_letter(value) {
+        return letter.to_owned();
+    }
+    {
         let num: Vec<u8> = value.iter().map(|(_, num)| *num).collect();
         let value = BigUint::from_bytes_be(&num);
         format!("{value}")
@@ -149,10 +167,10 @@ fn uint_string(value: &[(u8, u8)]) -> String {
 
 fn sint_string(value: &[(u8, u8)], bitcount: usize) -> String {
     use num::{bigint::Sign, BigInt, BigUint};
-    let has_xz = value.iter().map(|(xz, _)| xz).any(|&xz| xz != 0);
-    if has_xz {
-        "X".to_owned()
-    } else {
+    if let Some(letter) = unknown_letter(value) {
+        return letter.to_owned();
+    }
+    {
         let num: Vec<u8> = value.iter().map(|(_, num)| *num).collect();
         let value = BigUint::from_bytes_be(&num);
         //a one bit or empty value has no sign bit to test
@@ -208,8 +226,8 @@ mod tests {
         assert_eq!(bin_string(&z, 10), "0z01111011".to_owned());
         assert_eq!(oct_string(&z, 10), "0z73".to_owned());
         assert_eq!(hex_string(&z, 10), "z7b".to_owned());
-        assert_eq!(uint_string(&z), "X".to_owned());
-        assert_eq!(sint_string(&z, 10), "X".to_owned());
+        assert_eq!(uint_string(&z), "Z".to_owned());
+        assert_eq!(sint_string(&z, 10), "Z".to_owned());
 
         let x = chunk(&[(1, 32), (0, 123)]);
         assert_eq!(bin_string(&x, 14), "10000x01111011".to_owned());
@@ -223,6 +241,22 @@ mod tests {
 
         let signed = chunk(&[(0, 2), (0, 23)]);
         assert_eq!(sint_string(&signed, 10), "-489".to_owned());
+    }
+
+    #[test]
+    fn decimal_keeps_high_impedance_apart_from_unknown() {
+        // A value with only Z unknown bits reads "Z"; any X-like bit wins and
+        // reads "X", so the formatter agrees with the waveform colour.
+        let z_only = chunk(&[(1, 1), (0, 123)]);
+        // low nibble 0101 has Z at bit 0 and X at bit 2: any X wins
+        let x_and_z = chunk(&[(5, 1), (0, 123)]);
+        let x_only = chunk(&[(1, 32), (0, 123)]);
+        assert_eq!(uint_string(&z_only), "Z");
+        assert_eq!(sint_string(&z_only, 10), "Z");
+        assert_eq!(uint_string(&x_and_z), "X");
+        assert_eq!(sint_string(&x_and_z, 10), "X");
+        assert_eq!(uint_string(&x_only), "X");
+        assert_eq!(uint_string(&[(0, 7)]), "7");
     }
 
     #[test]

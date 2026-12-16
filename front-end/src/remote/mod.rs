@@ -561,10 +561,10 @@ pub fn open_decision_for(name: &str, bytes: u64) -> OpenDecision {
 ///
 /// The backend renders with the row's [`ShowType`] (see src-tauri's
 /// `render_value`): hex/oct/bin are digit strings (x/z kept), uint/sint are
-/// decimal text ("X" when the value has unknown bits), ascii is the raw
-/// characters of the bytes. The renderer draws bit patterns, so every form is
-/// parsed back into [`WaveValue::Bits`] at the signal width; a leading "'h2a"
-/// style prefix (the ruler/find box form) is accepted too.
+/// decimal text ("X" for unknown bits, "Z" for high-impedance-only values),
+/// ascii is the raw characters of the bytes. The renderer draws bit patterns,
+/// so every form is parsed back into [`WaveValue::Bits`] at the signal width; a
+/// leading "'h2a" style prefix (the ruler/find box form) is accepted too.
 pub fn parse_rendered(text: &str, width: usize, show: &ShowType) -> Option<WaveValue> {
     let width = width.max(1);
     let text = text.trim();
@@ -582,11 +582,17 @@ pub fn parse_rendered(text: &str, width: usize, show: &ShowType) -> Option<WaveV
             if text.eq_ignore_ascii_case("x") {
                 return Some(all_x(width));
             }
+            if text.eq_ignore_ascii_case("z") {
+                return Some(all_z(width));
+            }
             parse_decimal(text, width).map(WaveValue::Bits)
         }
         ShowType::SInt => {
             if text.eq_ignore_ascii_case("x") {
                 return Some(all_x(width));
+            }
+            if text.eq_ignore_ascii_case("z") {
+                return Some(all_z(width));
             }
             let signed: i128 = text.parse().ok()?;
             Some(WaveValue::Bits(bits_from_i128(signed, width)))
@@ -614,6 +620,10 @@ fn parse_prefixed(rest: &str, width: usize) -> Option<WaveValue> {
 
 fn all_x(width: usize) -> WaveValue {
     WaveValue::Bits(Bits::new_msb_first(vec![BitValue::X; width]))
+}
+
+fn all_z(width: usize) -> WaveValue {
+    WaveValue::Bits(Bits::new_msb_first(vec![BitValue::Z; width]))
 }
 
 /// A two's complement (signed) value as the raw `width` bits the renderer draws.
@@ -1705,6 +1715,19 @@ mod tests {
             assert_eq!(text, "X");
             let parsed = parse_rendered(&text, 4, &show).expect("parses");
             assert_eq!(parsed.as_bits().expect("bits").bit_string(), "xxxx");
+        }
+        // a high-impedance-only value keeps its "Z" through the text round trip
+        let z_only = WaveValue::Bits(Bits::new_msb_first(vec![
+            BitValue::One,
+            BitValue::Z,
+            BitValue::Zero,
+            BitValue::Z,
+        ]));
+        for show in [ShowType::UInt, ShowType::SInt] {
+            let text = z_only.render(4, &show).expect("renders");
+            assert_eq!(text, "Z");
+            let parsed = parse_rendered(&text, 4, &show).expect("parses");
+            assert_eq!(parsed.as_bits().expect("bits").bit_string(), "zzzz");
         }
         // signed decimal keeps the two's complement pattern
         let signed = parse_rendered("-1", 8, &ShowType::SInt).expect("sint");

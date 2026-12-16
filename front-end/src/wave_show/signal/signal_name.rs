@@ -1,5 +1,7 @@
 use yew::prelude::*;
 
+use crate::wave_show::util::value_tone::ValueTone;
+
 pub enum Msg {
     ContextMenu(MouseEvent),
 }
@@ -34,10 +36,17 @@ pub struct SignalNameProps {
     /// rendered at all then, so no dead slot is reserved before the first click.
     #[prop_or_default]
     pub value: Option<String>,
+    /// The X/Z colour tone of cursor 1's value: unknown values stay red and
+    /// high-impedance values yellow even in a cursor-tinted column.
+    #[prop_or_default]
+    pub value_tone: ValueTone,
     /// The value at cursor 2. `Some` only while the second cursor exists, so the
     /// second column only takes space when it has something to show.
     #[prop_or_default]
     pub value2: Option<String>,
+    /// The X/Z colour tone of cursor 2's value.
+    #[prop_or_default]
+    pub value2_tone: ValueTone,
 }
 
 pub struct SignalName {}
@@ -71,6 +80,14 @@ impl Component for SignalName {
         let style = format!("top:{:.1}px", ctx.props().top);
         let value = ctx.props().value.clone();
         let value2 = ctx.props().value2.clone();
+        let value_class = format!(
+            "wave-value cursor-a{}",
+            ctx.props().value_tone.class_suffix()
+        );
+        let value2_class = format!(
+            "wave-value cursor-b{}",
+            ctx.props().value2_tone.class_suffix()
+        );
         // the path stays discoverable even when only the leaf name is displayed
         let title = if ctx.props().full.is_empty() {
             ctx.props().name.clone()
@@ -98,14 +115,14 @@ impl Component for SignalName {
                     // (one shared width, so the columns line up per row and the
                     // cell never reserves one for a cursor that does not exist).
                     if let Some(value) = value {
-                        html!{<span class="wave-value cursor-a" title={value.clone()}>{value}</span>}
+                        html!{<span class={value_class} title={value.clone()}>{value}</span>}
                     } else {
                         html!{}
                     }
                 }
                 {
                     if let Some(value2) = value2 {
-                        html!{<span class="wave-value cursor-b" title={value2.clone()}>{value2}</span>}
+                        html!{<span class={value2_class} title={value2.clone()}>{value2}</span>}
                     } else {
                         html!{}
                     }
