@@ -1260,6 +1260,32 @@ scenarios.waveJump = async (cdp) => {
   await cdp.shot('qa-wave-jump.png');
 };
 
+scenarios.signalClickNoSource = async (cdp) => {
+  await boot(cdp);
+  await cdp.upload([path.join(FIXTURES, 'wave.vcd')]);
+  const ok = await waitStatus(cdp, 'waveform loaded', 25000);
+  await sleep(600);
+  check('noSource: loaded', !!ok, (await state(cdp)).status);
+  await cdp.eval(`window.__qa.clickSignal('clk')`);
+  await sleep(800);
+  let s = await state(cdp);
+  check('noSource: row added', s.waveNames.length === 1, s.waveNames);
+  // A plain click on the wave name asks for the declaration; with no Verilog
+  // loaded it must explain that instead of crashing the page.
+  await cdp.eval(`window.__qa.click('.wave-name-text', 0)`);
+  await sleep(900);
+  s = await state(cdp);
+  note('noSource after name click', { status: s.status, activeTab: s.activeTab, inspector: s.inspectorBody });
+  check('noSource: the status explains why navigation was skipped', /no sources loaded/.test(s.status || ''), s.status);
+  const errors = await exceptions(cdp);
+  check('noSource: clicking a wave name without sources does not crash', errors.length === 0, errors);
+  // The little "go to declaration" arrow goes through the same path.
+  await cdp.eval(`window.__qa.click('.wave-more', 0)`);
+  await sleep(500);
+  const errors2 = await exceptions(cdp);
+  check('noSource: the jump arrow without sources does not crash', errors2.length === 0, errors2);
+};
+
 scenarios.inspector = async (cdp) => {
   await boot(cdp);
   await cdp.upload([path.join(FIXTURES, 'top.sv'), path.join(FIXTURES, 'cpu.sv'), path.join(FIXTURES, 'wave.vcd')]);

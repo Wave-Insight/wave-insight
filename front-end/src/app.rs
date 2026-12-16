@@ -3108,6 +3108,15 @@ impl App {
     /// cannot answer says why (no sources, no elaborated top, or a genuinely
     /// missing declaration) instead of pretending the declaration does not exist.
     fn jump_to_declaration(&mut self, path: &str) {
+        // With no source pane there is no design to ask. Short-circuit before
+        // touching the design resolver so clicking a wave name without Verilog
+        // is an ordinary status message, never a resolver/empty-state crash.
+        if self.sources.is_empty() {
+            self.note(Status::error(format!(
+                "no sources loaded — `{path}` is declared in the .v/.sv files; load them to navigate"
+            )));
+            return;
+        }
         if let Some((file, line, col)) = self.declare_target(path) {
             self.goto_to(file, line, col);
             return;

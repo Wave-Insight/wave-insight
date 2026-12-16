@@ -8,6 +8,12 @@ an on-disk/transport format.
 
 ## [Unreleased]
 
+### Fixed
+
+- Clicking a wave row's name before any Verilog is loaded now short-circuits to
+  the existing "no sources loaded" message instead of consulting the empty
+  design resolver.
+
 ## [0.24.8] - 2026-12-16
 
 ### Fixed
