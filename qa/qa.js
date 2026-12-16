@@ -1286,6 +1286,88 @@ scenarios.signalClickNoSource = async (cdp) => {
   check('noSource: the jump arrow without sources does not crash', errors2.length === 0, errors2);
 };
 
+// The wave and its controls must survive every gesture that would normally ask
+// the design database for an answer when no Verilog is loaded.
+scenarios.noSourceControls = async (cdp) => {
+  await boot(cdp);
+  await cdp.upload([path.join(FIXTURES, 'wave.vcd')]);
+  const ok = await waitStatus(cdp, 'waveform loaded', 25000);
+  await sleep(600);
+  check('noSources: loaded', !!ok, (await state(cdp)).status);
+  await cdp.eval(`window.__qa.clickSignal('clk')`);
+  await cdp.eval(`window.__qa.clickSignal('pc')`);
+  await sleep(900);
+
+  const clearErrors = async (label) => {
+    await sleep(500);
+    const errors = await exceptions(cdp);
+    check('noSources: ' + label, errors.length === 0, errors);
+  };
+
+  // Selecting a sidebar row updates the inspector without a design.
+  await cdp.eval(`window.__qa.selectSignal('reset')`);
+  await clearErrors('sidebar signal selection');
+  let s = await state(cdp);
+  check('noSources: inspector explains the missing design', /No design loaded/.test(s.inspectorBody || ''), s.inspectorBody);
+
+  // The module tree and the Drivers / loads tab are navigable; the latter
+  // renders its empty-design explanation rather than querying a top module.
+  await cdp.eval(`window.__qa.click('.tree-row', 0)`);
+  await clearErrors('module tree selection');
+  await cdp.eval(`window.__qa.clickText('.dock-tabs button', 'Drivers / loads')`);
+  await clearErrors('Drivers / loads tab');
+  s = await state(cdp);
+  check('noSources: load/drive view renders', s.inspectorBody !== null, s.inspectorBody);
+  await cdp.eval(`window.__qa.clickText('.dock-tabs button', 'Waveform')`);
+  await sleep(400);
+
+  // Open the settings dialog for the bus row (row 1): the format, colour and
+  // load/drive controls all have to work without a design.
+  await cdp.eval(`window.__qa.click('.wave-more', 3)`);
+  await sleep(500);
+  s = await state(cdp);
+  check('noSources: settings dialog opens', !!s.modal, s.modal);
+  const loadClick = await cdp.eval(`window.__qa.clickText('.modal .btn', 'load')`);
+  await clearErrors('load button');
+  s = await state(cdp);
+  check('noSources: load lookup reports a missing design', /no sources loaded/.test(s.status || ''), s.status);
+  check('noSources: load button existed', loadClick === 'ok', loadClick);
+
+  // Format and colour are pure row settings, and re-open the dialog between
+  // each because choosing a value closes it.
+  await cdp.eval(`window.__qa.click('.wave-more', 3)`);
+  await sleep(400);
+  const formatClick = await cdp.eval(`window.__qa.clickText('.modal .btn', 'Dec')`);
+  await clearErrors('format selection');
+  check('noSources: format button existed', formatClick === 'ok', formatClick);
+  await cdp.eval(`window.__qa.click('.wave-more', 3)`);
+  await sleep(400);
+  const colourClick = await cdp.eval(`window.__qa.click('.modal .swatch', 0)`);
+  await clearErrors('colour selection');
+  check('noSources: colour swatch existed', colourClick === 'ok', colourClick);
+
+  // Expanding a bus, then selecting it in the inspector, stays a pure row
+  // operation.
+  await cdp.eval(`window.__qa.click('.wave-more', 3)`);
+  await sleep(400);
+  const expandClick = await cdp.eval(`window.__qa.clickText('.modal .btn', 'Expand 8 bits')`);
+  await clearErrors('expand bits');
+  check('noSources: expand-bits button existed', expandClick === 'ok', expandClick);
+  await cdp.eval(`window.__qa.click('.wave-name-text', 1)`);
+  await clearErrors('wave name after expanding');
+  await cdp.eval(`window.__qa.clickText('.dock-tabs button', 'Drivers / loads')`);
+  await clearErrors('inspector after expanding');
+
+  // Bulk add via the signal list's selection controls.
+  await cdp.eval(`window.__qa.click('.sidebar .sig-select-all', 0)`);
+  await sleep(300);
+  await cdp.eval(`window.__qa.click('.sidebar .sig-add-selected', 0)`);
+  await clearErrors('bulk add');
+  s = await state(cdp);
+  check('noSources: bulk add works without a design', s.waveNames.length > 2, s.waveNames);
+  await cdp.shot('qa-no-source-controls.png');
+};
+
 scenarios.inspector = async (cdp) => {
   await boot(cdp);
   await cdp.upload([path.join(FIXTURES, 'top.sv'), path.join(FIXTURES, 'cpu.sv'), path.join(FIXTURES, 'wave.vcd')]);
